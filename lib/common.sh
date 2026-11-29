@@ -645,7 +645,7 @@ wb_site_build() {
 }
 
 # Copies the built site $1 into the blog repository (WEBSITE_REPO, default
-# ~/dev/website/regetskcob.github.io) under static/$2/, which serves it at
+# ~/dev/privat/website/regetskcob.github.io) under static/$2/, which serves it at
 # www.regetskcob.de/$2/. Options: --keep <pattern> (rsync exclude, kept on the
 # server side, repeatable), --push (commit and push the blog repository).
 wb_site_blog() {
@@ -659,7 +659,7 @@ wb_site_blog() {
       *) die "wb_site_blog: unknown option $1" ;;
     esac
   done
-  web=${WEBSITE_REPO:-$HOME/dev/website/regetskcob.github.io}
+  web=${WEBSITE_REPO:-$HOME/dev/privat/website/regetskcob.github.io}
   [ -d "$web/.git" ] || die "blog repository $web missing (WEBSITE_REPO)"
   mkdir -p "$web/static/$sub"
   rsync -a --delete ${keep[@]+"${keep[@]}"} "$src/" "$web/static/$sub/"

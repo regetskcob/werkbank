@@ -349,7 +349,7 @@ Die werkbank liegt als Kopie in `tool/werkbank/`, damit Projekt und CI ohne Zuga
 privaten werkbank-Repo laufen. Änderungen entstehen im werkbank-Repo, dann je Projekt:
 
 ```bash
-~/dev/werkbank/install.sh ~/dev/<projekt>
+~/dev/open-source/werkbank/install.sh ~/dev/<bereich>/<projekt>
 ```
 
 und ein PR im Projekt. `tool/werkbank/VERSION` zeigt, welcher Stand drin ist.
