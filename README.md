@@ -10,7 +10,7 @@ Die werkbank wird in jedes Projekt kopiert (nicht als Abhängigkeit geladen), da
 ohne Zugriff auf dieses private Repo läuft:
 
 ```bash
-~/dev/werkbank/install.sh ~/dev/<projekt>     # legt tool/werkbank/ an oder aktualisiert es
+~/dev/open-source/werkbank/install.sh ~/dev/<bereich>/<projekt>     # legt tool/werkbank/ an oder aktualisiert es
 ```
 
 Im Projekt dann:
