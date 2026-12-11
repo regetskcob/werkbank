@@ -22,9 +22,17 @@
 # Where debug symbols of release builds are kept (default ~/keys/symbols/<app>).
 #WB_SYMBOLS_DIR=~/keys/symbols/my-app
 
+# In-app purchases (STANDARD.md, "In-App-Käufe"): store builds sell unless PURCHASES=false.
+#purchases_define() {
+#  case "${PURCHASES:-true}" in
+#    true | false) echo "--dart-define=PURCHASES=${PURCHASES:-true}" ;;
+#    *) die "PURCHASES is true or false, not '${PURCHASES}'" ;;
+#  esac
+#}
+
 # Extra arguments for the release builds (printed, split at spaces).
-#android_args() { echo --obfuscate --split-debug-info=build/symbols/android; }
-#ios_args() { echo --obfuscate --split-debug-info=build/symbols/ios; }
+#android_args() { purchases_define; echo --obfuscate --split-debug-info=build/symbols/android; }
+#ios_args() { purchases_define; echo --obfuscate --split-debug-info=build/symbols/ios; }
 
 # Further checks after the tests that the CI runs too (also with --quick).
 #verify_quick_extra() {

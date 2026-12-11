@@ -304,6 +304,26 @@ Ziele der Projekte: KNX Monitor `site` → `blog:knx`, `teaser` → `ghpages:reg
 Jagdaufseher `blog:jagdaufseher`; Panzergefecht `workflow:pages.yaml`; Kalkar kompakt `hook`
 (FTPS über das Repo `landing-page`). `werkbank verify` baut alle `WB_SITE_DIRS` zur Prüfung.
 
+## In-App-Käufe
+
+Ein Schalter für alle Apps, damit kein Build aus Versehen verschenkt oder verkauft:
+`--dart-define=PURCHASES=…`, gelesen als Zeichenkette mit drei Zuständen.
+
+| Wert | Bedeutung |
+|---|---|
+| `true` | verkauft im App Store und bei Google Play. Jeder Store-Build setzt ihn (`tool/release.sh`, Standard `${PURCHASES:-true}`) |
+| `false` | verkauft nichts und schaltet alles frei, was sonst zu kaufen ist (`PURCHASES=false tool/release.sh …`) |
+| nicht gesetzt | `flutter run`, Tests, Web, Forks: die App entscheidet, darf aber nichts Bezahltes verschenken |
+
+- Testen: TestFlight-Tester und Lizenztester in der Play Console kaufen in der Sandbox,
+  kostenlos. Ein Test-Build ist also der Build, der in den Store geht; eigene Beta-Builds,
+  die Testern alles schenken, gibt es nicht.
+- Verschenken an Einzelne: Angebotscodes in App Store Connect, Promo-Codes in der Play Console.
+- Weitergeben: `wb_android` und `wb_ios` über die Hooks `android_args`/`ios_args`
+  (`purchases_define` in `werkbank.conf`), eigene Builds (macOS, tvOS, Watch) über denselben
+  Hook; ein anderer Wert als `true` oder `false` bricht den Build ab.
+- Was ein Kauf freischaltet und wie die App ihn merkt, steht in `docs/purchases.md` des Projekts.
+
 ## Schlüssel und Geheimnisse
 
 Nie im Repo. Gleiche Namen in allen Projekten:
