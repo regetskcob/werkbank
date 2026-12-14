@@ -69,7 +69,7 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `ios` | IPA nach `build/release/<app>-<version>.ipa`, mit `--upload` zu App Store Connect | `werkbank ios` |
 | `changelog [--draft]` | Changelog-Abschnitt der Version in allen Sprachen fertig? `--draft` macht aus „Unreleased“ die Version | `werkbank changelog` |
 | `notes [--draft]` | Release-Texte des Builds vollständig? `--draft` legt Entwürfe aus den gemergten PRs an | `werkbank notes` |
-| `upload-apple <xcarchive>` | Archiv (iOS, macOS) zu App Store Connect, mit dem in Xcode angemeldeten Konto | `werkbank upload-apple` |
+| `upload-apple <xcarchive>` | Archiv (iOS, macOS, tvOS) zu App Store Connect, mit dem API-Schlüssel oder sonst dem in Xcode angemeldeten Konto | `werkbank upload-apple` |
 | `resolved` | schlägt fehl, solange ein Store-Build `ios/**/Package.resolved` oder `macos/**/Package.resolved` geändert hat | `werkbank resolved` |
 | `asc [build] [--group <name>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` die interne TestFlight-Gruppe | `werkbank asc` |
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
@@ -237,9 +237,12 @@ Ergebnis für den Nutzer; ein eigener Kürzungsschritt fällt damit weg.
 
 ### Hochladen
 
-- **Apple:** `werkbank upload-apple <archiv>` macht, was „Distribute App“ im Organizer tut,
-  mit dem in Xcode angemeldeten Konto – kein API-Schlüssel nötig. Ein zweiter Versuch folgt
-  von selbst, falls die Verbindung abbricht.
+- **Apple:** `werkbank upload-apple <archiv>` macht, was „Distribute App“ im Organizer tut.
+  Ist der API-Schlüssel eingerichtet (`ASC_KEY_ID`, `ASC_ISSUER_ID`, Schlüsseldatei wie bei
+  `asc`), meldet sich `xcodebuild` damit an, sonst mit dem in Xcode angemeldeten Konto. Der
+  Schlüssel geht vor: Im Dezember 2026 lehnte `xcodebuild` das Xcode-Konto mit „App Store
+  Connect access … is required“ ab, obwohl es im Organizer funktionierte. Ein zweiter Versuch
+  folgt von selbst, falls die Verbindung abbricht.
 - **Google Play:** `werkbank upload-play` lädt mit einem Dienstkonto hoch (Play Console →
   Nutzer und Berechtigungen → Dienstkonto einladen, Rechte „Releases verwalten“), Schlüssel
   unter `WB_PLAY_KEY`. Spur `WB_PLAY_TRACK` (Standard `internal`), solange die App nicht

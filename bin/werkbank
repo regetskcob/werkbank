@@ -29,7 +29,7 @@
 #   werkbank notes [--draft] [build]   release texts of the build complete? (TestFlight per
 #                                      language, Play block ≤ 500); --draft creates drafts
 #                                      from the merged pull requests; Play block to the clipboard
-#   werkbank upload-apple <xcarchive>  to App Store Connect with the Xcode account (no API key)
+#   werkbank upload-apple <xcarchive>  to App Store Connect with the API key, else the Xcode account
 #   werkbank upload-play [aab] [track] to a Play track with the release notes (service account)
 #   werkbank asc [build] [--group <name>]
 #                                      App Store Connect texts from store/ios/ (API key); with a

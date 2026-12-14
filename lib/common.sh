@@ -535,11 +535,22 @@ wb_notes_reminder() {
 }
 
 # Sends an App Store archive (iOS, macOS, tvOS) to App Store Connect the way
-# the Organizer's "Distribute App" does: xcodebuild signs with the Apple
-# account signed in to Xcode, so no API key is needed. One retry: uploads
+# the Organizer's "Distribute App" does. With an App Store Connect API key
+# (ASC_KEY_ID, ASC_ISSUER_ID, the key file as for wb_asc_key) xcodebuild
+# signs in with it; without one it uses the Apple account signed in to
+# Xcode. The key comes first: xcodebuild refused the Xcode account with
+# "App Store Connect access for <team> is required" while the same account
+# worked in the Organizer and the browser (December 2026). One retry: uploads
 # break off now and then ("The network connection was lost").
 wb_upload_apple() {
   local archive=${1:?path to the .xcarchive} team work
+  local auth=()
+  if [ -n "${ASC_KEY_ID:-}" ] && [ -n "${ASC_ISSUER_ID:-}" ]; then
+    local key
+    key=$(wb_asc_key) || exit 1
+    auth=(-authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID"
+      -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+  fi
   [ -d "$archive" ] || die "$archive missing"
   team=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:Team' "$archive/Info.plist" 2>/dev/null || true)
   [ -n "$team" ] || die "no team in $archive/Info.plist – archive with signing"
@@ -558,11 +569,11 @@ wb_upload_apple() {
 </dict>
 </plist>
 PLIST
-  say "Uploading $(basename "$archive") to App Store Connect (team $team)"
+  say "Uploading $(basename "$archive") to App Store Connect (team $team, $([ ${#auth[@]} -gt 0 ] && echo "API key $ASC_KEY_ID" || echo "Xcode account"))"
   local try
   for try in 1 2; do
     if xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/ExportOptions.plist" \
-      -exportPath "$work/export" -allowProvisioningUpdates; then
+      -exportPath "$work/export" -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}; then
       rm -rf "$work"
       say "Uploaded – TestFlight shows it after processing; the text: store/ios/testflight/"
       return 0
