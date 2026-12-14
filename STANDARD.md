@@ -71,7 +71,7 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `notes [--draft]` | Release-Texte des Builds vollständig? `--draft` legt Entwürfe aus den gemergten PRs an | `werkbank notes` |
 | `upload-apple <xcarchive>` | Archiv (iOS, macOS) zu App Store Connect, mit dem in Xcode angemeldeten Konto | `werkbank upload-apple` |
 | `resolved` | schlägt fehl, solange ein Store-Build `ios/**/Package.resolved` oder `macos/**/Package.resolved` geändert hat | `werkbank resolved` |
-| `asc [build] [--group <name>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“, mit `--group` die interne TestFlight-Gruppe | `werkbank asc` |
+| `asc [build] [--group <name>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` die interne TestFlight-Gruppe | `werkbank asc` |
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
 | `devicetest` | Integrationstests nacheinander auf allen angeschlossenen Geräten, Bericht in `build/devicetest/` | `werkbank devicetest` |
 | `shots` | Rohaufnahmen nach `store/raw/` | Projekt (Simulator über `werkbank sim`) |
@@ -215,7 +215,7 @@ technisch schreiben und haben zusätzlich `### Upgrade` mit dem, was beim Wechse
 Zu jedem Store-Build gehören Texte, die zum Upload fertig daliegen:
 
 ```
-store/ios/testflight/whats_new_<build>_<de-DE|en-US>.txt   „Was testen“ für TestFlight, ≤ 4000 Zeichen, du-Ansprache
+store/ios/testflight/whats_new_<build>_<de-DE|en-US>.txt   „Was testen“ für TestFlight, ≤ 4000 Zeichen, persönlich: Neues als Einladung (ihr), Testkauf-Hinweis, Feedback-Weg, Gruß „Daniel“
 store/android/play-notes-<build>.txt                      ein Block je Sprache: <de-DE>…</de-DE>, je ≤ 500 Zeichen
 ```
 

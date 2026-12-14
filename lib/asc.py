@@ -19,8 +19,9 @@ What it reads (every file optional; a missing one leaves that field alone):
   testflight/feedback_email.txt                                     TestFlight: feedback address
   testflight/whats_new_<build>_<lang>.txt                           TestFlight: "What to test"
 
-With --build, that build gets its "What to test" and, with --group, is added
-to that internal TestFlight group (created when missing). Version texts are
+With --build, that build gets its "What to test" on every platform it was uploaded
+for (iOS, macOS, tvOS, visionOS), and with --group each is added to that internal
+TestFlight group (created when missing). Version texts are
 written only when App Store Connect has a version in preparation.
 """
 
@@ -54,6 +55,10 @@ REVIEW = {
     "phone_number": "contactPhone",
     "notes": "notes",
 }
+# Plattformen, auf denen ein Build gleicher Nummer liegen kann, und ihr Name in der Ausgabe.
+PLATFORMS = ["IOS", "MAC_OS", "TV_OS", "VISION_OS"]
+PLATFORM_NAMES = {"IOS": "iOS", "MAC_OS": "macOS", "TV_OS": "tvOS", "VISION_OS": "visionOS"}
+
 LIMITS = {"name": 30, "subtitle": 30, "keywords": 100, "promotionalText": 170, "description": 4000, "whatsNew": 4000}
 
 
@@ -228,18 +233,23 @@ def main():
 
     if not a.build:
         return
-    builds = asc.get("/builds", **{"filter[app]": app["id"], "filter[version]": a.build})
+    # Ein Build gleicher Nummer je Plattform (iOS, Mac, Apple TV, Vision): jeder bekommt den Text und die Gruppe.
+    # Die Abfrage läuft je Plattform, weil App Store Connect ohne Plattform-Filter nicht immer alle liefert.
+    builds = []
+    for platform in PLATFORMS:
+        for b in asc.get("/builds", **{
+                "filter[app]": app["id"], "filter[version]": a.build,
+                "filter[preReleaseVersion.platform]": platform, "limit": "1"}):
+            builds.append({**b, "_platform": platform})
     if not builds:
         raise SystemExit(f"error: build {a.build} is not in App Store Connect (yet) – upload it, or wait until Apple has processed it")
-    build = builds[0]
-    existing = asc.get(f"/builds/{build['id']}/betaBuildLocalizations")
+    texts = {}
     for lang in langs:
         text = read(tf, f"whats_new_{a.build}_{lang}.txt")
         if text is not None and len(text) > LIMITS["whatsNew"]:
             raise SystemExit(f"error: whats_new_{a.build}_{lang}.txt has {len(text)} characters, TestFlight takes 4000")
-        sync_localized(asc, "betaBuildLocalizations", "builds", build["id"], "build", existing, lang,
-                       {"whatsNew": text} if text else {}, f"build {a.build}")
-
+        texts[lang] = text
+    group = None
     if a.group:
         groups = asc.get(f"/apps/{app['id']}/betaGroups")
         group = next((g for g in groups if g["attributes"]["name"] == a.group), None)
@@ -248,13 +258,22 @@ def main():
                 "type": "betaGroups", "attributes": {"name": a.group, "isInternalGroup": True},
                 "relationships": {"app": {"data": {"type": "apps", "id": app["id"]}}}}})["data"]
             print(f"  group {a.group}: created (internal)")
+    for build in builds:
+        platform = PLATFORM_NAMES.get(build["_platform"], build["_platform"])
+        label = f"build {a.build} {platform}"
+        existing = asc.get(f"/builds/{build['id']}/betaBuildLocalizations")
+        for lang in langs:
+            text = texts[lang]
+            sync_localized(asc, "betaBuildLocalizations", "builds", build["id"], "build", existing, lang,
+                           {"whatsNew": text} if text else {}, label)
+        if group is None:
+            continue
         if group["attributes"].get("hasAccessToAllBuilds"):
             print(f"  group {a.group}: gets every build already")
         else:
             asc.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
                      {"data": [{"type": "builds", "id": build["id"]}]})
-            print(f"  group {a.group}: build {a.build} added")
-
+            print(f"  group {a.group}: {label} added")
 
 if __name__ == "__main__":
     try:
