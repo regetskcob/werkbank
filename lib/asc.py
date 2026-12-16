@@ -6,7 +6,7 @@ the API token), so no fastlane, Ruby or Apple client library is needed.
 Called by `werkbank asc`.
 
     asc.py --bundle <id> --store store/ios --langs "de-DE en-US"
-           [--build <number>] [--group <name>] [--dry-run]
+           [--build <number>] [--group <name>]... [--wait <minutes>] [--dry-run]
 
 What it reads (every file optional; a missing one leaves that field alone):
 
@@ -20,8 +20,10 @@ What it reads (every file optional; a missing one leaves that field alone):
   testflight/whats_new_<build>_<lang>.txt                           TestFlight: "What to test"
 
 With --build, that build gets its "What to test" on every platform it was uploaded
-for (iOS, macOS, tvOS, visionOS), and with --group each is added to that internal
-TestFlight group (created when missing). Version texts are
+for (iOS, macOS, tvOS, visionOS), and with --group each is added to that TestFlight
+group (repeatable). A missing group is created as internal. For an external group
+the build is also submitted to Apple's beta review, once per build. --wait waits
+up to that many minutes until Apple has processed the build. Version texts are
 written only when App Store Connect has a version in preparation.
 """
 
@@ -170,7 +172,8 @@ def main():
     p.add_argument("--store", required=True)
     p.add_argument("--langs", default="de-DE en-US")
     p.add_argument("--build")
-    p.add_argument("--group")
+    p.add_argument("--group", action="append", default=[])
+    p.add_argument("--wait", type=float, default=0, help="minutes to wait until the build is processed")
     p.add_argument("--dry-run", action="store_true")
     a = p.parse_args()
 
@@ -235,29 +238,51 @@ def main():
         return
     # Ein Build gleicher Nummer je Plattform (iOS, Mac, Apple TV, Vision): jeder bekommt den Text und die Gruppe.
     # Die Abfrage läuft je Plattform, weil App Store Connect ohne Plattform-Filter nicht immer alle liefert.
-    builds = []
-    for platform in PLATFORMS:
-        for b in asc.get("/builds", **{
-                "filter[app]": app["id"], "filter[version]": a.build,
-                "filter[preReleaseVersion.platform]": platform, "limit": "1"}):
-            builds.append({**b, "_platform": platform})
-    if not builds:
-        raise SystemExit(f"error: build {a.build} is not in App Store Connect (yet) – upload it, or wait until Apple has processed it")
+    def find_builds():
+        found = []
+        for platform in PLATFORMS:
+            for b in asc.get("/builds", **{
+                    "filter[app]": app["id"], "filter[version]": a.build,
+                    "filter[preReleaseVersion.platform]": platform, "limit": "1"}):
+                found.append({**b, "_platform": platform})
+        return found
+
+    # Nach dem Upload braucht Apple einige Minuten: erst dann gibt es den Build, und erst gültige Builds
+    # lassen sich Gruppen zuweisen.
+    deadline = time.time() + a.wait * 60
+    while True:
+        builds = find_builds()
+        pending = [b for b in builds if b["attributes"].get("processingState") == "PROCESSING"]
+        if builds and not pending:
+            break
+        if time.time() >= deadline:
+            if not builds:
+                raise SystemExit(f"error: build {a.build} is not in App Store Connect (yet) – upload it, or wait until Apple has processed it")
+            if a.group:
+                raise SystemExit(f"error: build {a.build} is still processing – try again with --wait")
+            break
+        print(f"  build {a.build}: {'processing' if builds else 'not there yet'}, waiting …", flush=True)
+        time.sleep(30)
+    bad = [b for b in builds if b["attributes"].get("processingState") not in ("VALID", "PROCESSING")]
+    if bad:
+        raise SystemExit(f"error: build {a.build} is {bad[0]['attributes'].get('processingState')} in App Store Connect")
     texts = {}
     for lang in langs:
         text = read(tf, f"whats_new_{a.build}_{lang}.txt")
         if text is not None and len(text) > LIMITS["whatsNew"]:
             raise SystemExit(f"error: whats_new_{a.build}_{lang}.txt has {len(text)} characters, TestFlight takes 4000")
         texts[lang] = text
-    group = None
+    groups = []
     if a.group:
-        groups = asc.get(f"/apps/{app['id']}/betaGroups")
-        group = next((g for g in groups if g["attributes"]["name"] == a.group), None)
-        if group is None:
-            group = asc.call("POST", "/betaGroups", {"data": {
-                "type": "betaGroups", "attributes": {"name": a.group, "isInternalGroup": True},
-                "relationships": {"app": {"data": {"type": "apps", "id": app["id"]}}}}})["data"]
-            print(f"  group {a.group}: created (internal)")
+        existing_groups = asc.get(f"/apps/{app['id']}/betaGroups")
+        for name in a.group:
+            group = next((g for g in existing_groups if g["attributes"]["name"] == name), None)
+            if group is None:
+                group = asc.call("POST", "/betaGroups", {"data": {
+                    "type": "betaGroups", "attributes": {"name": name, "isInternalGroup": True},
+                    "relationships": {"app": {"data": {"type": "apps", "id": app["id"]}}}}})["data"]
+                print(f"  group {name}: created (internal)")
+            groups.append(group)
     for build in builds:
         platform = PLATFORM_NAMES.get(build["_platform"], build["_platform"])
         label = f"build {a.build} {platform}"
@@ -266,14 +291,34 @@ def main():
             text = texts[lang]
             sync_localized(asc, "betaBuildLocalizations", "builds", build["id"], "build", existing, lang,
                            {"whatsNew": text} if text else {}, label)
-        if group is None:
-            continue
-        if group["attributes"].get("hasAccessToAllBuilds"):
-            print(f"  group {a.group}: gets every build already")
-        else:
-            asc.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
-                     {"data": [{"type": "builds", "id": build["id"]}]})
-            print(f"  group {a.group}: {label} added")
+        external = False
+        for group in groups:
+            name = group["attributes"]["name"]
+            if group["attributes"].get("isInternalGroup") is False:
+                external = True
+            if group["attributes"].get("hasAccessToAllBuilds"):
+                print(f"  group {name}: gets every build already")
+            else:
+                asc.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
+                         {"data": [{"type": "builds", "id": build["id"]}]})
+                print(f"  group {name}: {label} added")
+        if external:
+            submit_beta_review(asc, build, label)
+
+
+def submit_beta_review(asc, build, label):
+    """Externe Tester sehen einen Build erst nach Apples Beta-Review: einmal je Build einreichen."""
+    if asc.dry_run and build["id"] == "dry-run":
+        return
+    detail = asc.call("GET", f"/builds/{build['id']}/buildBetaDetail")["data"]
+    state = detail["attributes"].get("externalBuildState")
+    if state != "READY_FOR_BETA_SUBMISSION":
+        print(f"  beta review {label}: {state or 'unknown'}")
+        return
+    asc.call("POST", "/betaAppReviewSubmissions", {"data": {
+        "type": "betaAppReviewSubmissions",
+        "relationships": {"build": {"data": {"type": "builds", "id": build["id"]}}}}})
+    print(f"  beta review {label}: submitted")
 
 if __name__ == "__main__":
     try:

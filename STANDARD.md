@@ -66,12 +66,12 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `verify` | vor jedem Push: Layout, Übersetzungen, Format, Analyse, Tests, dann die Hooks `verify_quick_extra` und `verify_extra`; grün bei sauberem Arbeitsbaum merkt es sich den Commit (Stempel) | `werkbank verify` |
 | `push [args]` | `git push`, danach – wenn `verify` genau diesen Commit geprüft hat – Status `werkbank/verify` auf GitHub, damit die PR-CI ihre Prüfungen überspringt | `werkbank push` |
 | `android` | signiertes AAB (baut fastlane oder ein Projektskript, nimmt `werkbank collect aab <pfad> [variante]` es auf) nach `build/release/<app>-<version>.aab`, Prüfung gegen den Debug-Schlüssel, Symbole wegsichern | `werkbank android` |
-| `ios` | IPA nach `build/release/<app>-<version>.ipa`, mit `--upload` zu App Store Connect | `werkbank ios` |
+| `ios` | IPA nach `build/release/<app>-<version>.ipa`, mit `--upload` zu App Store Connect und danach in die TestFlight-Gruppen aus `WB_TF_GROUPS` | `werkbank ios` |
 | `changelog [--draft]` | Changelog-Abschnitt der Version in allen Sprachen fertig? `--draft` macht aus „Unreleased“ die Version | `werkbank changelog` |
 | `notes [--draft]` | Release-Texte des Builds vollständig? `--draft` legt Entwürfe aus den gemergten PRs an | `werkbank notes` |
 | `upload-apple <xcarchive>` | Archiv (iOS, macOS, tvOS) zu App Store Connect, mit dem API-Schlüssel oder sonst dem in Xcode angemeldeten Konto | `werkbank upload-apple` |
 | `resolved` | schlägt fehl, solange ein Store-Build `ios/**/Package.resolved` oder `macos/**/Package.resolved` geändert hat | `werkbank resolved` |
-| `asc [build] [--group <name>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` die interne TestFlight-Gruppe | `werkbank asc` |
+| `asc [build] [--group <name>]… [--wait <min>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` (mehrfach) die TestFlight-Gruppen, bei externen Gruppen samt Beta-Review; `--wait` wartet, bis Apple den Build verarbeitet hat | `werkbank asc` |
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
 | `devicetest` | Integrationstests nacheinander auf allen angeschlossenen Geräten, Bericht in `build/devicetest/` | `werkbank devicetest` |
 | `shots` | Rohaufnahmen nach `store/raw/` | Projekt (Simulator über `werkbank sim`) |
@@ -263,6 +263,12 @@ store/ios/metadata/review_information/first_name.txt, last_name.txt,
 store/ios/testflight/description_<lang>.txt, feedback_email.txt             TestFlight-Beschreibung
 store/ios/testflight/whats_new_<build>_<lang>.txt                           „Was testen“ je Build
 ```
+
+**TestFlight ohne Handarbeit:** Mit `WB_TF_GROUPS='Internals Beta'` in `tool/werkbank.conf`
+geht jeder Upload (`ios --upload`, `release --upload`) gleich weiter: warten, bis Apple den Build
+verarbeitet hat (höchstens `WB_TF_WAIT` Minuten, Standard 30), „Was testen“ eintragen, den Build
+allen genannten Gruppen geben und für externe Gruppen einmal zur Beta-Prüfung einreichen. Fehlt
+eine Gruppe, legt `asc` sie intern an; externe Gruppen legt man in App Store Connect an.
 
 Versionstexte schreibt es nur, solange in App Store Connect eine Version in Vorbereitung ist;
 die Version legt man dort selbst an. Screenshots lädt es noch nicht hoch. Kontaktdaten des

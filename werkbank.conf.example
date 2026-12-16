@@ -51,6 +51,7 @@
 #WB_APP_TAG_PREFIX='app-v'
 #WB_STORE_LANGS='de-DE en-US'
 #WB_ASC_BUNDLE='de.example.app'         # iOS bundle id, for werkbank asc
+#WB_TF_GROUPS='Internals Beta'          # TestFlight groups after ios --upload (external ones go to beta review)
 #WB_PLAY_PACKAGE='de.example.app'
 #WB_PLAY_KEY=~/keys/my-app-play.json   # default ~/keys/<app>-play.json
 #WB_PLAY_TRACK='alpha'                  # internal (default), alpha = closed test, beta, production
