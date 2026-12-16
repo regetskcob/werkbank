@@ -37,6 +37,9 @@
 #   werkbank devicetest [--device <id>] [test …]
 #                                      integration tests on every connected device in turn,
 #                                      report in build/devicetest/<time>/report.md
+#   werkbank app-flow [--device <simulator>] [--page-only] [-- <flutter args>]
+#                                      every screen of integration_test/app_flow.dart as a
+#                                      picture, tree page in build/app_flow/index.html
 #   werkbank release [--dry-run] [--upload] [--only <product>]
 #                                      the release, same phases everywhere: preflight, build
 #                                      (and upload), tag, GitHub release, sites, report
@@ -88,6 +91,7 @@ case "$cmd" in
   upload-play) wb_upload_play "$@" ;;
   asc) wb_asc "$@" ;;
   devicetest) wb_devicetest "$@" ;;
+  app-flow) wb_app_flow "$@" ;;
   release) wb_release "$@" ;;
   site-deploy) wb_site_deploy "$@" ;;
   resolved) wb_resolved_guard && say "Package.resolved unchanged" ;;

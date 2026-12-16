@@ -1172,3 +1172,38 @@ wb_doctor() {
   [ -f tool/werkbank/VERSION ] && say "werkbank $(cat tool/werkbank/VERSION)"
   return 0
 }
+
+# App-Flow: runs integration_test/app_flow.dart (see lib/app_flow.dart) on a simulator,
+# never on a real device (the flow may clear the app's data), and builds the tree page.
+wb_app_flow() {
+  local device="" page_only="" extra=()
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --) shift; extra=("$@"); break ;;
+      --device) device=${2:?simulator}; shift 2 ;;
+      --page-only) page_only=1; shift ;;
+      *) die "unknown option $1" ;;
+    esac
+  done
+  local here out=build/app_flow
+  here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+  if [ -z "$page_only" ]; then
+    [ -f integration_test/app_flow.dart ] || die "no integration_test/app_flow.dart (see tool/werkbank/lib/app_flow.dart)"
+    if [ -z "$device" ]; then
+      device=$(xcrun simctl list devices booted -j | python3 -c '
+import json, sys
+for rt, devs in json.load(sys.stdin)["devices"].items():
+    for d in devs:
+        if "iOS" in rt and d["state"] == "Booted":
+            print(d["udid"]); sys.exit()')
+      [ -n "$device" ] || die "no booted iOS simulator (werkbank sim …, or --device)"
+    fi
+    xcrun simctl list devices -j | grep -q "\"$device\"" || die "$device is not a simulator: app-flow runs on simulators only"
+    rm -rf "$out"
+    mkdir -p "$out"
+    say "App-Flow on $device"
+    flutter drive --driver="$here/app_flow_driver.dart" --target=integration_test/app_flow.dart -d "$device" ${extra[@]+"${extra[@]}"} | tee "$out/log.txt" | grep -E "APPFLOW|passed|failed|Error" || true
+    [ -f "$out/flow.json" ] || die "the flow reported no screens, see $out/log.txt"
+  fi
+  python3 "$here/app_flow_page.py" "$out" "$WB_APP"
+}
