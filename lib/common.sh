@@ -44,6 +44,7 @@ wb_load_conf() {
   WB_STORE_LANGS="de-DE en-US"
   WB_PLAY_PACKAGE=""
   WB_ASC_BUNDLE=""
+  WB_TF_GROUPS=""
   WB_PLAY_KEY=""
   WB_PLAY_TRACK="internal"
   WB_PLAY_STATUS="completed"
@@ -418,6 +419,7 @@ wb_ios() {
     say "Uploading to App Store Connect"
     API_PRIVATE_KEYS_DIR=$(dirname "$(wb_asc_key)") \
       xcrun altool --upload-app --type ios -f "$out" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+    wb_testflight_release
   else
     say "Not uploaded – werkbank ios --upload, Transporter, or Xcode (build/ios/archive/Runner.xcarchive → Distribute App)"
   fi
@@ -604,6 +606,23 @@ wb_upload_play() {
     --track "$track" --status "$WB_PLAY_STATUS" --notes "$notes" --langs "$WB_STORE_LANGS" ${WB_DRY_RUN:+--dry-run}
 }
 
+# After an upload: waits until Apple has processed the build, then sets its
+# "What to test" and hands it to every group in WB_TF_GROUPS (external ones
+# go to Apple's beta review). Without WB_TF_GROUPS or WB_ASC_BUNDLE it only
+# says what is left to do.
+wb_testflight_release() {
+  local build g args=()
+  build=$(wb_version)
+  build=${build##*+}
+  if [ -z "$WB_ASC_BUNDLE" ] || [ -z "$WB_TF_GROUPS" ]; then
+    say "TestFlight: set WB_ASC_BUNDLE and WB_TF_GROUPS, or run werkbank asc $build --group <name>"
+    return 0
+  fi
+  for g in $WB_TF_GROUPS; do args+=(--group "$g"); done
+  say "TestFlight: build $build to ${WB_TF_GROUPS}"
+  wb_asc "$build" --wait "${WB_TF_WAIT:-30}" "${args[@]}"
+}
+
 # Brings App Store Connect in line with store/ios/ (STANDARD.md "App Store Connect"):
 # app and version texts, review contact, TestFlight texts and, with a build
 # number, that build's "What to test" and its internal group. Arguments:
@@ -615,6 +634,7 @@ wb_asc() {
   while [ $# -gt 0 ]; do
     case "$1" in
       --group) args+=(--group "${2:?group name}"); shift 2 ;;
+      --wait) args+=(--wait "${2:?minutes}"); shift 2 ;;
       *) args+=(--build "$1"); shift ;;
     esac
   done
@@ -852,7 +872,7 @@ wb_release_build() {
         ;;
       ios)
         wb_ios
-        if $upload; then wb_upload_apple build/ios/archive/Runner.xcarchive; fi
+        if $upload; then wb_upload_apple build/ios/archive/Runner.xcarchive && wb_testflight_release; fi
         ;;
       *) die "no werkbank build for $platform – define build_$platform in tool/werkbank.conf" ;;
     esac
