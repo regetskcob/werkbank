@@ -281,6 +281,16 @@ vorher und nachher braucht (App-Daten sichern, App beenden), stehen als Hooks
 (etwa weil das gesperrte iPhone keine Sicherung zulässt), läuft auf dem Gerät kein Test.
 Ohne Hook beendet ein Mac-Lauf die gestartete App.
 
+### App-Flow
+
+`werkbank app-flow` nimmt jeden Bildschirm der App im iOS-Simulator auf und baut daraus
+`build/app_flow/index.html`: die Bilder als Baum, rechts von jedem Bild, was sich von dort
+öffnet. Den Ablauf schreibt jedes Projekt selbst in `integration_test/app_flow.dart` (ohne
+`_test`, damit `devicetest` ihn nicht auf echten Geräten startet) mit den Hilfen aus
+`tool/werkbank/lib/app_flow.dart` (`shot`, `tapText`, `tapLabel`, `back` …). Der Befehl läuft
+nur auf Simulatoren, weil ein Ablauf die App-Daten löschen darf. Weitere Argumente nach `--`
+gehen an `flutter drive`, etwa `--dart-define` für einen eigenen Spielstand.
+
 ## Landingpages
 
 Jede App hat ihre Landingpage in `site/` (Hugo, Horizont als Hugo-Modul, Hugo 0.154.5 wie
