@@ -299,8 +299,10 @@ def main():
             if group["attributes"].get("hasAccessToAllBuilds"):
                 print(f"  group {name}: gets every build already")
             else:
-                asc.call("POST", f"/betaGroups/{group['id']}/relationships/builds",
-                         {"data": [{"type": "builds", "id": build["id"]}]})
+                # Vom Build aus zuweisen: Der Weg über die Gruppe (/betaGroups/…/relationships/builds)
+                # antwortet bei externen Gruppen mit 404, obwohl der Build gültig ist (Bahnbaron, 17.12.2026).
+                asc.call("POST", f"/builds/{build['id']}/relationships/betaGroups",
+                         {"data": [{"type": "betaGroups", "id": group["id"]}]})
                 print(f"  group {name}: {label} added")
         if external:
             submit_beta_review(asc, build, label)
