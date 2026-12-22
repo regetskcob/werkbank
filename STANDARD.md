@@ -66,10 +66,10 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `verify` | vor jedem Push: Layout, Übersetzungen, Format, Analyse, Tests, dann die Hooks `verify_quick_extra` und `verify_extra`; grün bei sauberem Arbeitsbaum merkt es sich den Commit (Stempel) | `werkbank verify` |
 | `push [args]` | `git push`, danach – wenn `verify` genau diesen Commit geprüft hat – Status `werkbank/verify` auf GitHub, damit die PR-CI ihre Prüfungen überspringt | `werkbank push` |
 | `android` | signiertes AAB (baut fastlane oder ein Projektskript, nimmt `werkbank collect aab <pfad> [variante]` es auf) nach `build/release/<app>-<version>.aab`, Prüfung gegen den Debug-Schlüssel, Symbole wegsichern | `werkbank android` |
-| `ios` | IPA nach `build/release/<app>-<version>.ipa`, mit `--upload` zu App Store Connect und danach in die TestFlight-Gruppen aus `WB_TF_GROUPS` | `werkbank ios` |
+| `ios` | IPA nach `build/release/<app>-<version>.ipa`, mit `--upload` zu App Store Connect und danach in die TestFlight-Gruppen aus `WB_TF_GROUPS`; geht auch [ohne Apple-Konto in Xcode](#ohne-apple-konto-in-xcode) | `werkbank ios` |
 | `changelog [--draft]` | Changelog-Abschnitt der Version in allen Sprachen fertig? `--draft` macht aus „Unreleased“ die Version | `werkbank changelog` |
 | `notes [--draft]` | Release-Texte des Builds vollständig? `--draft` legt Entwürfe aus den gemergten PRs an | `werkbank notes` |
-| `upload-apple <xcarchive>` | Archiv (iOS, macOS, tvOS) zu App Store Connect, mit dem API-Schlüssel oder sonst dem in Xcode angemeldeten Konto | `werkbank upload-apple` |
+| `upload-apple <xcarchive>` | Archiv (iOS, macOS, tvOS) zu App Store Connect, mit dem API-Schlüssel oder sonst dem in Xcode angemeldeten Konto; scheitert die automatische Signatur, von Hand signiert | `werkbank upload-apple` |
 | `resolved` | schlägt fehl, solange ein Store-Build `ios/**/Package.resolved` oder `macos/**/Package.resolved` geändert hat | `werkbank resolved` |
 | `asc [build] [--group <name>]… [--wait <min>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` (mehrfach) die TestFlight-Gruppen, bei externen Gruppen samt Beta-Review; `--wait` wartet, bis Apple den Build verarbeitet hat | `werkbank asc` |
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
@@ -153,7 +153,7 @@ tool/release.sh release [--upload]    # dann wirklich
 |---|---|
 | Vorprüfung | sauberer `main` gleich `origin/main`, Release-Review vermerkt (`werkbank reviewed`), Abschnitt `## <version>` im `CHANGELOG.md`, Release-Texte vollständig (bei iOS/Android), dann `verify` (oder Hook `verify_release`) |
 | Bauen | je Produkt und Plattform: `android` und `ios` aus der werkbank, andere über `build_<plattform>`; ein Hook `build_<plattform>` ersetzt auch den werkbank-Weg für `android`/`ios` (z. B. Watch-App im IPA, Phone- und Wear-Bundle); ein Produkt mit Hook `release_<produkt>` baut ganz selbst (z. B. per CI) |
-| Hochladen | mit `--upload`: Apple über das Xcode-Konto, Play über das Dienstkonto |
+| Hochladen | mit `--upload`: Apple über den API-Schlüssel oder das Xcode-Konto, Play über das Dienstkonto |
 | Tag | `<präfix><version>` je Produkt, erst nach Bauen und Hochladen, gepusht |
 | GitHub-Release | mit `WB_GH_RELEASE_REPO`: Changelog-Abschnitt als Text, Dateien aus `build/release/` |
 | Seiten | `WB_RELEASE_SITES` live (siehe Landingpages) |
@@ -247,6 +247,34 @@ Ergebnis für den Nutzer; ein eigener Kürzungsschritt fällt damit weg.
   Nutzer und Berechtigungen → Dienstkonto einladen, Rechte „Releases verwalten“), Schlüssel
   unter `WB_PLAY_KEY`. Spur `WB_PLAY_TRACK` (Standard `internal`), solange die App nicht
   veröffentlicht ist `WB_PLAY_STATUS=draft`. Nur Python und openssl, kein fastlane.
+
+#### Ohne Apple-Konto in Xcode
+
+`ios` und `upload-apple` signieren zuerst wie immer automatisch. Nur wenn das an der Signatur
+scheitert (kein Konto: „No Accounts“, API-Schlüssel ohne Recht zum Signieren in der Cloud:
+„Cloud signing permission error“), geht es von selbst anders weiter. Andere Fehler, etwa beim
+Übersetzen, brechen wie bisher ab.
+
+1. **Archiv** (nur `ios`): Hat `flutter build ipa` noch ein Archiv geschafft, wird es benutzt.
+   Sonst schreibt `flutter build ios --config-only` die Einstellungen (samt `ios_args`), und
+   `xcodebuild archive -allowProvisioningUpdates` baut mit dem API-Schlüssel. Dabei kann Xcode wie
+   beim normalen Bauen **Entwicklungs**profile und -zertifikate anlegen oder erneuern.
+2. **Export** mit Signatur von Hand: das Zertifikat „Apple Distribution“ des Teams aus dem
+   Schlüsselbund und je Bundle-ID (App, Widgets, Watch-App) ein App-Store-Profil auf diesem Mac,
+   das dieses Zertifikat enthält und nicht abgelaufen ist. Dieser Schritt spricht nicht mit Apple.
+3. **Hochladen** mit `altool` und dem API-Schlüssel, danach TestFlight wie sonst.
+
+Fehlt ein Zertifikat oder Profil, bricht der Befehl vor dem Hochladen ab und nennt je Bundle-ID,
+was fehlt oder nicht passt (keins installiert, abgelaufen, gehört zu einem anderen Zertifikat).
+Die werkbank legt keine Verteilzertifikate oder App-Store-Profile an und widerruft nichts. Das
+Profil legt man selbst an (developer.apple.com → Profiles → App Store Connect, mit diesem
+Zertifikat) und lädt es nach `~/Library/Developer/Xcode/UserData/Provisioning Profiles/`; oder
+man meldet das Konto in Xcode an (Settings → Accounts). Nach einem neuen Verteilzertifikat braucht
+jede App ein neues Profil.
+
+Wer eigene Export-Optionen übergibt (`--export-method`, `--export-options-plist`), bekommt keinen
+Ersatzweg. Mac-Archive brauchen zusätzlich das Zertifikat „Mac Installer Distribution“ („3rd Party
+Mac Developer Installer“).
 
 ### App Store Connect
 
