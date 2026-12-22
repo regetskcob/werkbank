@@ -388,9 +388,74 @@ wb_android() {
   say "Signed bundle: $out"
 }
 
+# Runs a command, shows its output and keeps it in file $1. Call it in a
+# condition: with set -e the failing pipe would end the script otherwise.
+wb_logged() {
+  local log=$1
+  shift
+  "$@" 2>&1 | tee "$log"
+  return "${PIPESTATUS[0]}"
+}
+
+# Whether the output in file $1 says that automatic signing failed: no Apple
+# account in Xcode (or its session expired), or an API key that may not sign
+# in the cloud.
+wb_signing_failed() {
+  grep -qE 'No Accounts|No Account for Team|Failed to Use Accounts|Unable to log in with account|session has expired|Cloud signing permission error|No signing certificate|No profiles for|requires a provisioning profile' "$1"
+}
+
+# Exports archive $1 into folder $2 signed by hand, without an Apple account:
+# certificate and profiles that are already on this Mac (apple_export.py). No
+# -allowProvisioningUpdates, so nothing changes in the Apple account. Prints
+# the platform for altool.
+wb_export_manual() {
+  local archive=$1 out=$2 work type
+  work=$(mktemp -d)
+  if ! type=$(python3 "$WB_LIB/apple_export.py" --archive "$archive" --out "$work/ExportOptions.plist"); then
+    rm -rf "$work"
+    die "cannot sign $(basename "$archive") by hand – what is missing is above; nothing was uploaded, the archive is still there"
+  fi
+  if ! xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/ExportOptions.plist" \
+    -exportPath "$out" >&2; then
+    rm -rf "$work"
+    die "export of $(basename "$archive") with manual signing failed – nothing was uploaded, the archive is still there"
+  fi
+  rm -rf "$work"
+  echo "$type"
+}
+
+# The archive flutter build ipa could not make: Flutter only writes its
+# settings (defines, version, obfuscation), xcodebuild archives with the API
+# key instead of the account in Xcode. Arguments: those of the Flutter build.
+wb_ios_archive_with_key() {
+  local key flavor="" arg prev=""
+  key=$(wb_asc_key) || die "Xcode has no usable Apple account – sign in (Xcode → Settings → Accounts) or set up the API key (STANDARD.md, Schlüssel)"
+  for arg in "$@"; do
+    case "$arg" in --flavor=*) flavor=${arg#--flavor=} ;; esac
+    [ "$prev" = --flavor ] && flavor=$arg
+    prev=$arg
+  done
+  flutter build ios --release --config-only "$@" || die "flutter build ios --config-only failed"
+  xcodebuild -workspace ios/Runner.xcworkspace -scheme "${flavor:-Runner}" -configuration "Release${flavor:+-$flavor}" \
+    -destination 'generic/platform=iOS' -archivePath build/ios/archive/Runner.xcarchive -quiet \
+    -allowProvisioningUpdates -authenticationKeyPath "$key" -authenticationKeyID "$ASC_KEY_ID" \
+    -authenticationKeyIssuerID "$ASC_ISSUER_ID" archive || die "xcodebuild archive with the API key failed"
+}
+
+# Uploads file $1 (IPA or pkg) for platform $2 (ios, macos, appletvos,
+# visionos) with the API key.
+wb_altool_upload() {
+  local key
+  key=$(wb_asc_key) || exit 1
+  API_PRIVATE_KEYS_DIR=$(dirname "$key") \
+    xcrun altool --upload-app --type "$2" -f "$1" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+}
+
 # IPA. --upload sends it to App Store Connect with an API key: ASC_KEY_ID,
 # ASC_ISSUER_ID and the key file ASC_KEY_PATH (default
-# ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8).
+# ~/.appstoreconnect/private_keys/AuthKey_<ASC_KEY_ID>.p8). Where Xcode has no
+# Apple account, it archives with that key and signs the export by hand
+# (STANDARD.md, "Ohne Apple-Konto in Xcode").
 wb_ios() {
   local upload=false
   if [ "${1:-}" = --upload ]; then upload=true; shift; fi
@@ -403,8 +468,31 @@ wb_ios() {
   fi
   wb_notes_reminder
   say "IPA $(wb_version)"
-  rm -rf build/ios/ipa
-  flutter build ipa --release ${args[@]+"${args[@]}"} "$@"
+  # The archive too: after a failed build an old one must not pass for the new.
+  rm -rf build/ios/ipa build/ios/archive
+  local log built=true by_hand=false
+  log=$(mktemp)
+  # flutter build ipa succeeds without an IPA when only the export fails.
+  wb_logged "$log" flutter build ipa --release ${args[@]+"${args[@]}"} "$@" || built=false
+  if ! $built || [ -z "$(find build/ios/ipa -maxdepth 1 -name '*.ipa' 2>/dev/null)" ]; then
+    # Own export options (ad hoc, enterprise) are not replaced by App Store ones.
+    case " ${args[*]-} $* " in
+      *" --export-"*) ;;
+      *) if wb_signing_failed "$log"; then by_hand=true; fi ;;
+    esac
+  fi
+  rm -f "$log"
+  if $by_hand; then
+    warn "Xcode could not sign with an Apple account – signing by hand (STANDARD.md, \"Ohne Apple-Konto in Xcode\")"
+    if ! $built || [ ! -d build/ios/archive/Runner.xcarchive ]; then
+      rm -rf build/ios/archive
+      wb_ios_archive_with_key ${args[@]+"${args[@]}"} "$@"
+    fi
+    rm -rf build/ios/ipa
+    wb_export_manual build/ios/archive/Runner.xcarchive build/ios/ipa >/dev/null || exit 1
+  elif ! $built; then
+    die "flutter build ipa failed"
+  fi
   local ipa
   ipa=$(find build/ios/ipa -maxdepth 1 -name '*.ipa' | head -1)
   [ -n "$ipa" ] || die "no IPA in build/ios/ipa"
@@ -417,8 +505,7 @@ wb_ios() {
   wb_resolved_guard
   if $upload; then
     say "Uploading to App Store Connect"
-    API_PRIVATE_KEYS_DIR=$(dirname "$(wb_asc_key)") \
-      xcrun altool --upload-app --type ios -f "$out" --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"
+    wb_altool_upload "$out" ios
     wb_testflight_release
   else
     say "Not uploaded – werkbank ios --upload, Transporter, or Xcode (build/ios/archive/Runner.xcarchive → Distribute App)"
@@ -543,7 +630,9 @@ wb_notes_reminder() {
 # Xcode. The key comes first: xcodebuild refused the Xcode account with
 # "App Store Connect access for <team> is required" while the same account
 # worked in the Organizer and the browser (December 2026). One retry: uploads
-# break off now and then ("The network connection was lost").
+# break off now and then ("The network connection was lost"). When automatic
+# signing fails (no account, and the key may not sign in the cloud), the
+# archive is signed by hand and sent with altool instead.
 wb_upload_apple() {
   local archive=${1:?path to the .xcarchive} team work
   local auth=()
@@ -554,7 +643,8 @@ wb_upload_apple() {
       -authenticationKeyIssuerID "$ASC_ISSUER_ID")
   fi
   [ -d "$archive" ] || die "$archive missing"
-  team=$(/usr/libexec/PlistBuddy -c 'Print :ApplicationProperties:Team' "$archive/Info.plist" 2>/dev/null || true)
+  team=$(python3 -c 'import plistlib, sys; print(plistlib.load(open(sys.argv[1], "rb"))["ApplicationProperties"]["Team"])' \
+    "$archive/Info.plist" 2>/dev/null || true)
   [ -n "$team" ] || die "no team in $archive/Info.plist – archive with signing"
   work=$(mktemp -d)
   cat >"$work/ExportOptions.plist" <<PLIST
@@ -572,16 +662,38 @@ wb_upload_apple() {
 </plist>
 PLIST
   say "Uploading $(basename "$archive") to App Store Connect (team $team, $([ ${#auth[@]} -gt 0 ] && echo "API key $ASC_KEY_ID" || echo "Xcode account"))"
-  local try
+  local try by_hand=false
   for try in 1 2; do
-    if xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/ExportOptions.plist" \
+    if wb_logged "$work/log" xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist "$work/ExportOptions.plist" \
       -exportPath "$work/export" -allowProvisioningUpdates ${auth[@]+"${auth[@]}"}; then
       rm -rf "$work"
       say "Uploaded – TestFlight shows it after processing; the text: store/ios/testflight/"
       return 0
     fi
+    if wb_signing_failed "$work/log"; then
+      by_hand=true
+      break
+    fi
     [ "$try" = 1 ] && warn "upload failed, trying once more"
   done
+  if $by_hand; then
+    warn "Xcode could not sign automatically – signing by hand (STANDARD.md, \"Ohne Apple-Konto in Xcode\")"
+    # Before the export: altool takes only the key, not the account in Xcode.
+    (wb_asc_key >/dev/null) || { rm -rf "$work"; exit 1; }
+    local type file
+    rm -rf "$work/export"
+    type=$(wb_export_manual "$archive" "$work/export") || { rm -rf "$work"; exit 1; }
+    file=$(find "$work/export" -maxdepth 1 \( -name '*.ipa' -o -name '*.pkg' \) | head -1)
+    [ -n "$file" ] || { rm -rf "$work"; die "the export contains neither IPA nor pkg"; }
+    for try in 1 2; do
+      if wb_altool_upload "$file" "$type"; then
+        rm -rf "$work"
+        say "Uploaded – TestFlight shows it after processing; the text: store/ios/testflight/"
+        return 0
+      fi
+      [ "$try" = 1 ] && warn "upload failed, trying once more"
+    done
+  fi
   rm -rf "$work"
   die "upload failed twice – the archive is still there for the Organizer"
 }

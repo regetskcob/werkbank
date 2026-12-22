@@ -345,6 +345,140 @@ check "asc: DER signature becomes r||s of 32 bytes each" \
 r = asc.der_to_raw(bytes([0x30, 0x46, 0x02, 0x21, 0]) + bytes([0x80] * 32) + bytes([0x02, 0x21, 0]) + bytes([0x81] * 32)); \
 assert r == bytes([0x80] * 32 + [0x81] * 32); \
 assert asc.der_to_raw(bytes([0x30, 0x06, 0x02, 0x01, 5, 0x02, 0x01, 7])) == bytes(31) + bytes([5]) + bytes(31) + bytes([7])"'
+# Apple signing without an account in Xcode: fake flutter, xcodebuild, xcrun and
+# security; the "profiles" are plain plists.
+ap="$tmp/apple"
+mkdir -p "$ap/bin" "$ap/app/ios" "$ap/home/Library/MobileDevice/Provisioning Profiles"
+git -C "$ap/app" init -q
+printf 'name: demo\nversion: 1.0.0+1\n' >"$ap/app/pubspec.yaml"
+echo k >"$ap/AuthKey_K1.p8"
+cat >"$ap/make.py" <<'EOS'
+"""make.py archive <path> [mac] | profile <file> <bundle> <cert> [expired|dev|mac]"""
+import datetime, os, plistlib, sys
+kind, path, *rest = sys.argv[1:]
+def dump(file, data):
+    os.makedirs(os.path.dirname(file), exist_ok=True)
+    with open(file, "wb") as f:
+        plistlib.dump(data, f)
+if kind == "archive":
+    mac = "mac" in rest
+    dump(f"{path}/Info.plist", {"ApplicationProperties": {"Team": "TEAM1", "ApplicationPath": "Applications/Runner.app"}})
+    app = f"{path}/Products/Applications/Runner.app" + ("/Contents" if mac else "")
+    dump(f"{app}/Info.plist", {"CFBundleIdentifier": "de.demo.app", "CFBundleSupportedPlatforms": ["MacOSX" if mac else "iPhoneOS"]})
+    if not mac:
+        dump(f"{app}/PlugIns/W.appex/Info.plist", {"CFBundleIdentifier": "de.demo.app.widget"})
+        dump(f"{app}/Frameworks/F.framework/X.app/Info.plist", {"CFBundleIdentifier": "de.demo.framework"})
+else:
+    bundle, cert, *flags = rest
+    year = 2001 if "expired" in flags else 2999
+    key = "com.apple.application-identifier" if "mac" in flags else "application-identifier"
+    data = {"Name": os.path.basename(path).split(".")[0], "UUID": "uuid-" + os.path.basename(path).split(".")[0],
+            "TeamIdentifier": ["TEAM1"], "Platform": ["OSX"] if "mac" in flags else ["iOS", "xrOS", "visionOS"],
+            "ExpirationDate": datetime.datetime(year, 1, 1), "DeveloperCertificates": [cert.encode()],
+            "Entitlements": {key: "TEAM1." + bundle, "get-task-allow": "dev" in flags}}
+    if "dev" in flags:
+        data["ProvisionedDevices"] = ["x"]
+    dump(path, data)
+EOS
+cat >"$ap/bin/security" <<'EOS'
+#!/usr/bin/env bash
+if [ "$1" = cms ]; then cat "$4"; exit; fi
+sha=$(python3 -c 'import hashlib; print(hashlib.sha1(b"new").hexdigest().upper())')
+[ -n "${NO_CERT:-}" ] || printf '  1) %s "Apple Distribution: Demo (TEAM1)"\n' "$sha"
+EOS
+# FAKE_FLUTTER: ok (IPA), noipa (archive, export refused), noarchive, broken (no signing error).
+cat >"$ap/bin/flutter" <<'EOS'
+#!/usr/bin/env bash
+echo "flutter $*" >>"$APPLE_LOG"
+[ "$2" = ipa ] || exit 0
+[ "$FAKE_FLUTTER" = broken ] && { echo "Error: lib/main.dart: Expected ';'"; exit 1; }
+[ "$FAKE_FLUTTER" = noarchive ] && { echo "Error (Xcode): No Accounts: Add a new account in Accounts settings." >&2; exit 1; }
+python3 "$APPLE_MAKE" archive build/ios/archive/Runner.xcarchive
+[ "$FAKE_FLUTTER" = noipa ] && { echo "error: exportArchive No Accounts" >&2; exit 0; }
+mkdir -p build/ios/ipa && echo auto >build/ios/ipa/demo.ipa
+EOS
+# FAKE_UPLOAD: what the automatic export with upload says (empty: it works).
+cat >"$ap/bin/xcodebuild" <<'EOS'
+#!/usr/bin/env bash
+echo "xcodebuild $*" >>"$APPLE_LOG"
+while [ $# -gt 0 ]; do
+  case "$1" in
+    -archivePath) archive=$2 ;; -exportPath) out=$2 ;; -exportOptionsPlist) options=$2 ;; archive) making=1 ;;
+  esac
+  shift
+done
+if [ -n "${making:-}" ]; then python3 "$APPLE_MAKE" archive "$archive"; exit; fi
+if grep -q '<string>upload</string>' "$options"; then
+  [ -z "${FAKE_UPLOAD:-}" ] || { echo "error: exportArchive $FAKE_UPLOAD" >&2; exit 70; }
+  exit 0
+fi
+cp "$options" "$APPLE_LOG.plist"
+mkdir -p "$out" && echo manual >"$out/demo.${FAKE_EXT:-ipa}"
+EOS
+printf '#!/usr/bin/env bash\necho "xcrun $*" >>"$APPLE_LOG"\n' >"$ap/bin/xcrun"
+chmod +x "$ap/bin/"*
+export APPLE_MAKE="$ap/make.py" APPLE_LOG="$ap/log"
+profile() { python3 "$ap/make.py" profile "$ap/home/Library/MobileDevice/Provisioning Profiles/$1" "${@:2}"; }
+# apple <werkbank args>: a fresh run in the demo app, with the API key unless NO_KEY is set.
+apple() {
+  : >"$APPLE_LOG"
+  rm -f "$APPLE_LOG.plist"
+  (cd "$ap/app" && unset ASC_KEY_ID ASC_ISSUER_ID ASC_KEY_PATH &&
+    { [ -n "${NO_KEY:-}" ] || export ASC_KEY_ID=K1 ASC_ISSUER_ID=I1 ASC_KEY_PATH="$ap/AuthKey_K1.p8"; } &&
+    HOME="$ap/home" PATH="$ap/bin:$PATH" "$wb" "$@") >"$ap/out" 2>&1
+}
+option() { python3 -c 'import plistlib, sys; print(eval("p" + sys.argv[2], {"p": plistlib.load(open(sys.argv[1], "rb"))}))' "$APPLE_LOG.plist" "$1"; }
+# shellcheck disable=SC2034 # used inside check()
+ipa="$ap/app/build/release/demo-1.0.0+1.ipa"
+
+check "ios: with an account the Flutter IPA is taken, nothing else runs" \
+  'FAKE_FLUTTER=ok apple ios && grep -q auto "$ipa" && ! grep -q xcodebuild "$APPLE_LOG"'
+check "ios: without profiles it names every bundle and stops" \
+  '! FAKE_FLUTTER=noipa apple ios && grep -q "de.demo.app: none installed" "$ap/out" && grep -q "de.demo.app.widget: none installed" "$ap/out" &&
+   ! grep -q de.demo.framework "$ap/out" && ! grep -q xcodebuild "$APPLE_LOG"'
+profile app_old.mobileprovision de.demo.app old
+profile app_expired.mobileprovision de.demo.app new expired
+profile app_dev.mobileprovision de.demo.app new dev
+profile app_mac.provisionprofile de.demo.app new mac
+profile widget.mobileprovision de.demo.app.widget new
+check "ios: profiles of another certificate or expired ones are named, not used" \
+  '! FAKE_FLUTTER=noipa apple ios && grep -q "\"app_old\" belongs to another certificate" "$ap/out" && grep -q "\"app_expired\" has expired" "$ap/out" &&
+   ! grep -q app_dev "$ap/out" && ! grep -q "de.demo.app.widget:" "$ap/out"'
+profile wild.mobileprovision "de.demo.*" new
+profile app_new.mobileprovision de.demo.app new
+check "ios: export refused – the archive is kept and signed by hand, without the key" \
+  'NO_KEY=1 FAKE_FLUTTER=noipa apple ios && grep -q manual "$ipa" && [ "$(option "[\"signingStyle\"]")" = manual ] &&
+   [ "$(option "[\"provisioningProfiles\"]")" = "{'"'de.demo.app': 'uuid-app_new', 'de.demo.app.widget': 'uuid-widget'"'}" ] &&
+   ! grep -q allowProvisioningUpdates "$APPLE_LOG"'
+check "ios: no archive – xcodebuild archives with the key and the Flutter arguments" \
+  'FAKE_FLUTTER=noarchive apple ios -- --flavor pro --dart-define=A=1 && grep -q manual "$ipa" &&
+   grep -q "flutter build ios --release --config-only --flavor pro --dart-define=A=1" "$APPLE_LOG" &&
+   grep -q "scheme pro -configuration Release-pro .*-authenticationKeyID K1" "$APPLE_LOG"'
+check "ios: no archive and no key – says how to go on" \
+  '! NO_KEY=1 FAKE_FLUTTER=noarchive apple ios && grep -q "sign in (Xcode" "$ap/out"'
+check "ios --upload: the IPA signed by hand goes to altool" \
+  'FAKE_FLUTTER=noipa apple ios --upload && grep -q "altool --upload-app --type ios -f build/release/demo-1.0.0+1.ipa" "$APPLE_LOG"'
+check "ios: a compile error is no signing error" \
+  '! FAKE_FLUTTER=broken apple ios && ! grep -q xcodebuild "$APPLE_LOG" && grep -q "flutter build ipa failed" "$ap/out"'
+check "ios: own export options are not replaced" \
+  '! FAKE_FLUTTER=noipa apple ios -- --export-method ad-hoc && ! grep -q xcodebuild "$APPLE_LOG"'
+check "ios: no distribution certificate" \
+  '! NO_CERT=1 FAKE_FLUTTER=noipa apple ios && grep -q "no valid certificate" "$ap/out"'
+
+python3 "$ap/make.py" archive "$ap/x.xcarchive"
+python3 "$ap/make.py" archive "$ap/mac.xcarchive" mac
+check "upload-apple: automatic signing stays the first way" \
+  'apple upload-apple "$ap/x.xcarchive" && [ "$(grep -c . "$APPLE_LOG")" = 1 ]'
+check "upload-apple: cloud signing refused – signed by hand, sent with altool" \
+  'FAKE_UPLOAD="Cloud signing permission error" apple upload-apple "$ap/x.xcarchive" &&
+   [ "$(grep -c xcodebuild "$APPLE_LOG")" = 2 ] && grep -q "altool --upload-app --type ios" "$APPLE_LOG"'
+check "upload-apple: a Mac archive uses the Mac profile and goes up as pkg" \
+  'FAKE_EXT=pkg FAKE_UPLOAD="No Accounts" apple upload-apple "$ap/mac.xcarchive" &&
+   [ "$(option "[\"provisioningProfiles\"][\"de.demo.app\"]")" = uuid-app_mac ] && grep -q "type macos .*demo.pkg" "$APPLE_LOG"'
+check "upload-apple: a lost connection is retried, not signed by hand" \
+  '! FAKE_UPLOAD="The network connection was lost" apple upload-apple "$ap/x.xcarchive" &&
+   [ "$(grep -c xcodebuild "$APPLE_LOG")" = 2 ] && ! grep -q altool "$APPLE_LOG"'
+
 expect_fail "android without key.properties" android
 expect_fail "unknown command" frobnicate
 
