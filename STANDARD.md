@@ -39,10 +39,10 @@ Plattformordner haben sie:
 
 | Ordner | Inhalt |
 |---|---|
-| `Apps/<Ziel>/` | je Ziel ein Ordner mit Quellen, `Info.plist`, Entitlements und Katalogen (App, Uhr, Widget, Erweiterungen); gemeinsamer Code der Ziele in `Apps/Shared/` |
+| `Apps/<Ziel>/` | je Ziel ein Ordner mit Quellen, `Info.plist`, Entitlements und Katalogen (App, Uhr, Widget, Erweiterungen); Namen überall gleich: `App` (Haupt-App), `Watch`, `TV`, `Widgets`, `ShareExtension`, `SafariExtension`, `PhotosExtension`; Code, den mehrere nutzen, in `Shared` |
 | `<Name>Kit/` | Swift-Paket mit der Logik ohne Oberfläche, samt Tests. Ist das Repo selbst das Paket: `Package.swift`, `Sources/`, `Tests/` in der Wurzel |
 | `Tests/`, `UITests/` | Tests, die am Xcode-Projekt hängen |
-| `Config/` | Einstellungen des Projekts: `*.xcconfig`, StoreKit-Testdatei (`<App>.storekit`), Entitlements je Konfiguration |
+| `Config/` | Einstellungen des Projekts: `*.xcconfig`, StoreKit-Testdatei (`<App>.storekit`), Entitlements je Konfiguration in `Config/Entitlements/` |
 
 Das Xcode-Projekt entsteht aus `project.yml` und ist ignoriert. Die Version steht nur dort
 (`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`); `werkbank version` liest den ersten Eintrag.
