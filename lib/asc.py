@@ -200,9 +200,10 @@ def pull(asc, app, root):
                 if f.read().strip() != text.strip():
                     print(f"  differs: {path}")
             return
-        os.makedirs(os.path.dirname(full), exist_ok=True)
-        with open(full, "w", encoding="utf-8") as f:
-            f.write(text.strip() + "\n")
+        if not asc.dry_run:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text.strip() + "\n")
         print(f"  new: {path}")
 
     infos = asc.get(f"/apps/{app['id']}/appInfos")
@@ -241,16 +242,18 @@ def pull(asc, app, root):
                     if not image:
                         print(f"  not processed yet: {shot['attributes'].get('fileName')}")
                         continue
+                    name = shot_name(prefix, number, shot["attributes"].get("fileName") or "")
+                    print(f"  new: {target}/screenshots/{lang}/{name}")
+                    if asc.dry_run:
+                        continue
                     url = image["templateUrl"]
                     for key, value in (("{w}", image["width"]), ("{h}", image["height"]), ("{c}", "bb"), ("{f}", "png")):
                         url = url.replace(key, str(value))
                     with urllib.request.urlopen(url, timeout=60) as response:
                         data = response.read()
                     os.makedirs(out, exist_ok=True)
-                    name = shot_name(prefix, number, shot["attributes"].get("fileName") or "")
                     with open(os.path.join(out, name), "wb") as f:
                         f.write(data)
-                    print(f"  new: {target}/screenshots/{lang}/{name}")
 
 
 def main():

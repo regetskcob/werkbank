@@ -29,11 +29,11 @@ wb_enter_repo() {
   cd "$root" || die "cannot enter $root"
 }
 
-# Defaults, then tool/werkbank.conf of the project. Everything in the conf is
-# optional; see STANDARD.md, "werkbank.conf".
 # A native Apple app: XcodeGen's project.yml, no pubspec.yaml.
 wb_is_native() { [ -f project.yml ] && [ ! -f pubspec.yaml ]; }
 
+# Defaults, then tool/werkbank.conf of the project. Everything in the conf is
+# optional; see STANDARD.md, "werkbank.conf".
 wb_load_conf() {
   WB_APP=""
   WB_TOP_EXTRA=""
@@ -261,7 +261,7 @@ wb_push() {
 # (stamp "review"); push-tag refuses a tag whose commit was not reviewed, unless
 # only release files changed since (version, changelogs, store texts:
 # WB_REVIEW_RELEASE_FILES, a regex on paths) or WB_NO_REVIEW=1.
-WB_REVIEW_RELEASE_FILES_DEFAULT='^(pubspec\.yaml|(.*/)?CHANGELOG[^/]*\.md|(.*/)?config\.yaml|store/.*)$'
+WB_REVIEW_RELEASE_FILES_DEFAULT='^(pubspec\.yaml|project\.yml|(.*/)?CHANGELOG[^/]*\.md|(.*/)?config\.yaml|store/.*)$'
 
 # The range a release review covers: last tag before HEAD..HEAD (all of HEAD
 # when there is no tag yet).
@@ -606,7 +606,7 @@ wb_store_notes() {
       printf 'ENTWURF – kürzen und für Tester formulieren, dann diese Zeile löschen.\n\n%s\n' "$(lang_changes "$lang")" >"$file"
       say "Draft: $file"
     done
-    if [ ! -f "$play" ]; then
+    if ! wb_is_native && [ ! -f "$play" ]; then
       mkdir -p "$(dirname "$play")"
       for lang in $WB_STORE_LANGS; do
         printf '<%s>\nENTWURF – auf 500 Zeichen kürzen\n%s\n</%s>\n' "$lang" "$(lang_changes "$lang")" "$lang"
@@ -627,7 +627,9 @@ wb_store_notes() {
       missing=1
     fi
   done
-  if [ ! -f "$play" ]; then
+  if wb_is_native; then
+    : # Apple only, no Play notes
+  elif [ ! -f "$play" ]; then
     warn "missing: $play"
     missing=1
   elif grep -q 'ENTWURF' "$play"; then
@@ -639,6 +641,7 @@ wb_store_notes() {
   fi
   [ "$missing" = 0 ] || die "release texts of build $build incomplete (werkbank notes --draft creates drafts)"
   say "Release texts of build $build complete"
+  if wb_is_native; then return 0; fi
   cat "$play"
   if [ -z "${WB_NO_CLIPBOARD:-}" ] && command -v pbcopy >/dev/null; then
     pbcopy <"$play"
@@ -961,6 +964,7 @@ wb_changelog() {
 wb_product_version() {
   local p=${1:?product} var file v
   var="WB_VERSION_FILE_$p"
+  if [ -z "${!var:-}" ] && wb_is_native; then wb_version; return; fi
   file=${!var:-pubspec.yaml}
   [ -f "$file" ] || die "version file $file of $p missing"
   v=$(sed -nE 's/^[[:space:]]*"?version"?:[[:space:]]*"?([^",[:space:]]+)"?.*/\1/p' "$file" | head -1)

@@ -499,6 +499,10 @@ check "native: version from project.yml" '[ "$("$wb" version)" = "1.4+7" ] && [ 
 expect_ok "native: verify runs tool/check.sh" verify
 check "native: check.sh ran" '[ -f build-ran ]'
 check "native: verify fails with check.sh" '! CHECK_EXIT=1 "$wb" verify'
+check "native: product version" 'out=$("$wb" release --dry-run 2>&1 || true); grep -q "app 1.4+7" <<<"$out"'
+add store/ios/testflight/whats_new_7_de-DE.txt
+add store/ios/testflight/whats_new_7_en-US.txt
+expect_ok "native: notes need no Play file" notes
 add Widget/Widget.swift
 expect_fail "native: target folder outside Apps/" layout
 repo="$flutter_repo"
