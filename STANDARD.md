@@ -1,6 +1,6 @@
 # Standard für App-Repos
 
-Gilt für alle Flutter-App-Repos (KNX Monitor, Panzergefecht, Jagdaufseher, Kalkar
+Gilt für alle Flutter-App-Repos (Busclear, Panzergefecht, Jagdaufseher, Kalkar
 kompakt und alle neuen). Ziel: Jedes Projekt läuft gleich ab und legt gleich ab. Was ein
 Projekt anders macht, steht in seiner `CLAUDE.md` und in `tool/werkbank.conf`.
 
@@ -28,7 +28,7 @@ Wurzeldateien: `README.md`, `CLAUDE.md`, `LICENSE`, bei offenen Projekten `CONTR
 `pubspec.*`, `analysis_options.yaml`, `l10n.yaml`, `dart_test.yaml`, `build.yaml`, `.mcp.json`,
 `Gemfile*` (fastlane) und `package*.json` (Supabase-CLI und andere Node-Werkzeuge).
 Weitere Wurzelordner nur für eigenständige Produkte neben der App (z. B. `ha-addon/`,
-`box/` bei KNX Monitor), eingetragen in `WB_TOP_EXTRA`.
+`box/` bei Busclear), eingetragen in `WB_TOP_EXTRA`.
 
 ### `store/`
 
@@ -347,7 +347,7 @@ Live geht eine Seite nur über diesen Befehl oder den Release (`WB_RELEASE_SITES
 bei jedem Push auf `main`. Nacharbeiten nach dem Bau (Weiterleitungen, Extras) stehen in
 `site_post_<name>`.
 
-Ziele der Projekte: KNX Monitor `site` → `blog:knx`, `teaser` → `ghpages:regetskcob/KNX-Monitor:knx-monitor.de`;
+Ziele der Projekte: Busclear `hook` (FTPS nach busclear.de);
 Jagdaufseher `blog:jagdaufseher`; Panzergefecht `workflow:pages.yaml`; Kalkar kompakt `hook`
 (FTPS über das Repo `landing-page`). `werkbank verify` baut alle `WB_SITE_DIRS` zur Prüfung.
 
