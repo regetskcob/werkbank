@@ -255,7 +255,8 @@ gilt der Text als fehlend: Die PR-Titel sind englisch und technisch, die Texte s
 Claude oder du in Nutzersprache. `werkbank notes` prüft und legt den Play-Block in die
 Zwischenablage; `upload-play` nimmt ihn mit.
 
-**TestFlight-Texte sind überall gleich gebaut** und sprechen mit „du“ wie App und Store.
+**TestFlight-Texte sind überall gleich gebaut** und sprechen die Tester mit „ihr“ an, auch wenn App und Store duzen.
+Hat die App Käufe, steht unter „Gut zu wissen“, dass in TestFlight nichts abgebucht wird.
 Leere Teile entfallen; Englisch hat denselben Aufbau, wenn die App Englisch kann.
 
 ```
