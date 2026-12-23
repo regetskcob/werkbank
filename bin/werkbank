@@ -34,6 +34,8 @@
 #   werkbank asc [build] [--group <name>]
 #                                      App Store Connect texts from store/ios/ (API key); with a
 #                                      build its "What to test", with --group its internal group
+#   werkbank asc --pull                the other way: file texts and screenshots of the version
+#                                      in preparation under store/ (existing files stay)
 #   werkbank devicetest [--device <id>] [test …]
 #                                      integration tests on every connected device in turn,
 #                                      report in build/devicetest/<time>/report.md
@@ -100,5 +102,5 @@ case "$cmd" in
   reviewed) wb_stamp review ;;
   review-range) wb_review_range ;;
   doctor) wb_doctor ;;
-  *) sed -n '2,55p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,57p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

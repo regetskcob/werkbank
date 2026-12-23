@@ -31,6 +31,9 @@ wb_enter_repo() {
 
 # Defaults, then tool/werkbank.conf of the project. Everything in the conf is
 # optional; see STANDARD.md, "werkbank.conf".
+# A native Apple app: XcodeGen's project.yml, no pubspec.yaml.
+wb_is_native() { [ -f project.yml ] && [ ! -f pubspec.yaml ]; }
+
 wb_load_conf() {
   WB_APP=""
   WB_TOP_EXTRA=""
@@ -60,7 +63,9 @@ wb_load_conf() {
     # shellcheck disable=SC1091
     . tool/werkbank.conf
   fi
-  [ -n "$WB_APP" ] || WB_APP=$(sed -n 's/^name: *//p' pubspec.yaml 2>/dev/null | head -1)
+  # Without pubspec.yaml the name comes from below (pipefail would end the script here).
+  if [ -z "$WB_APP" ] && [ -f pubspec.yaml ]; then WB_APP=$(sed -n 's/^name: *//p' pubspec.yaml | head -1); fi
+  if [ -z "$WB_APP" ] && wb_is_native; then WB_APP=$(sed -n 's/^name: *//p' project.yml | head -1); fi
   [ -n "$WB_APP" ] || WB_APP=$(basename "$PWD")
   [ -n "$WB_SYMBOLS_DIR" ] || WB_SYMBOLS_DIR="$HOME/keys/symbols/$WB_APP"
   [ -n "$WB_PLAY_KEY" ] || WB_PLAY_KEY="$HOME/keys/$WB_APP-play.json"
@@ -93,7 +98,14 @@ WB_TOP_BASE='\.claude|\.github|\.gitignore|\.gitattributes|\.metadata|\.vscode|\
 WB_MEDIA_BASE='(android|ios|macos|linux|windows|tvos|watchos|web|assets|store)/|site/(static|assets)/|docs/(images|pdf)/|(test|integration_test)/(.*/)?goldens/'
 WB_MEDIA_EXT='png|jpe?g|gif|webp|heic|psd|pdf|mp4|mov|stl|step|3mf|zip|xz|aab|apk|ipa'
 
+# Only for native Apple apps (STANDARD.md, "Native Apps").
+WB_TOP_NATIVE='Apps|Config|[A-Za-z]+Kit|Sources|Tests|UITests|project\.yml|Package\.(swift|resolved)'
+WB_MEDIA_NATIVE='(Apps|[A-Za-z]+Kit|Sources|Tests)/'
+
 wb_layout() {
+  if wb_is_native; then
+    local WB_TOP_BASE="$WB_TOP_BASE|$WB_TOP_NATIVE" WB_MEDIA_BASE="$WB_MEDIA_BASE|$WB_MEDIA_NATIVE"
+  fi
   local top_re="^(${WB_TOP_BASE}${WB_TOP_EXTRA:+|$WB_TOP_EXTRA})$"
   local media_re="^(${WB_MEDIA_BASE}${WB_MEDIA_EXTRA:+|$WB_MEDIA_EXTRA})"
   local files top media
@@ -119,6 +131,18 @@ wb_verify() {
   [ "${1:-}" = --quick ] && quick=true
   say "Layout"
   wb_layout
+  if wb_is_native; then
+    # Tests and builds differ per app and live in its tool/check.sh.
+    [ -x tool/check.sh ] || die "tool/check.sh missing or not executable (STANDARD.md, Native Apps)"
+    say "Checks (tool/check.sh)"
+    tool/check.sh
+    if wb_has_hook verify_quick_extra; then verify_quick_extra; fi
+    if ! $quick && wb_has_hook verify_extra; then verify_extra; fi
+    if ! $quick; then wb_site_check; fi
+    say "All green"
+    if ! $quick || [ "$WB_CI_VERIFY" = quick ]; then wb_stamp_verified; fi
+    return 0
+  fi
   say "Dependencies"
   flutter pub get >/dev/null
   if [ -f l10n.yaml ]; then
@@ -282,8 +306,15 @@ wb_push_tag() {
 
 wb_version() {
   local v
-  v=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
-  [ -n "$v" ] || die "no version in pubspec.yaml"
+  if wb_is_native; then
+    # The first of each is the app's; further targets may override them.
+    v=$(sed -n 's/^ *MARKETING_VERSION: *"\{0,1\}\([0-9.]*\).*/\1/p' project.yml | head -1)
+    [ -n "$v" ] || die "no MARKETING_VERSION in project.yml"
+    v="$v+$(sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\{0,1\}\([0-9]*\).*/\1/p' project.yml | head -1)"
+  else
+    v=$(sed -n 's/^version: *//p' pubspec.yaml | head -1)
+    [ -n "$v" ] || die "no version in pubspec.yaml"
+  fi
   case "${1:-}" in
     name) echo "${v%%+*}" ;;
     build) [[ "$v" == *+* ]] && echo "${v##*+}" || echo "" ;;
@@ -747,9 +778,11 @@ wb_asc() {
     case "$1" in
       --group) args+=(--group "${2:?group name}"); shift 2 ;;
       --wait) args+=(--wait "${2:?minutes}"); shift 2 ;;
+      --pull) args+=(--pull); shift ;;
       *) args+=(--build "$1"); shift ;;
     esac
   done
+  if [[ " ${args[*]-} " == *" --pull "* ]]; then mkdir -p store/ios; fi
   [ -d store/ios ] || die "store/ios/ missing (STANDARD.md, store/)"
   ASC_KEY_PATH=$(wb_asc_key) python3 "$WB_LIB/asc.py" --bundle "$WB_ASC_BUNDLE" --store store/ios \
     --langs "$WB_STORE_LANGS" ${args[@]+"${args[@]}"} ${WB_DRY_RUN:+--dry-run}
