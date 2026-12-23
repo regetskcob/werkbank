@@ -15,6 +15,10 @@
 //
 // Gilt die Regel „die App nur über ihre Oberfläche bedienen“: Fehlt ein Knopf, meldet
 // tap… false und der Ablauf geht weiter, statt abzubrechen.
+//
+// Flutter 3.50 meldet material.dart als veraltet. Der Ersatz material_ui ist nicht in jedem
+// Projekt eine Abhängigkeit, deshalb bleibt der Import und der Hinweis ist hier aus.
+// ignore_for_file: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
