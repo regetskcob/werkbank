@@ -25,12 +25,17 @@ group (repeatable). A missing group is created as internal. For an external grou
 the build is also submitted to Apple's beta review, once per build. --wait waits
 up to that many minutes until Apple has processed the build. Version texts are
 written only when App Store Connect has a version in preparation.
+
+--pull goes the other way: it files the texts and screenshots of the version in
+preparation under store/, only where there is no file yet, and names texts that
+differ. Contact data for the review is never fetched.
 """
 
 import argparse
 import base64
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -166,6 +171,91 @@ def sync_localized(asc, kind, parent_type, parent_id, relationship, existing, la
     print(f"  {label} {lang}: {', '.join(changed)}")
 
 
+# Screenshot folders and file prefixes (STANDARD.md, store/), by display type.
+SHOTS = {
+    "APP_IPHONE_67": ("ios", "iphone69"), "APP_IPHONE_61": ("ios", "iphone63"),
+    "APP_IPAD_PRO_3GEN_129": ("ios", "ipad13"), "APP_DESKTOP": ("macos", "mac"),
+    "APP_APPLE_TV": ("tvos", "tv"), "APP_WATCH_ULTRA": ("watchos", "watch"),
+}
+PLATFORM_FOLDERS = {"IOS": "ios", "MAC_OS": "macos", "TV_OS": "tvos", "VISION_OS": "visionos"}
+
+
+def shot_name(prefix, number, original):
+    """iphone69_01_start.png from whatever the uploaded file was called."""
+    stem = os.path.splitext(os.path.basename(original))[0].lower()
+    stem = re.sub(r"^(iphone|ipad|mac|tv|watch)\d*[-_]+", "", stem)
+    stem = re.sub(r"^\d+[-_]+", "", stem)
+    stem = re.sub(r"[^a-z0-9]+", "_", stem).strip("_") or "bild"
+    return f"{prefix}_{number:02d}_{stem}.png"
+
+
+def pull(asc, app, root):
+    """Files the store entry under [root]; existing files stay as they are."""
+    def put(path, text):
+        if not text:
+            return
+        full = os.path.join(root, path)
+        if os.path.isfile(full):
+            with open(full, encoding="utf-8") as f:
+                if f.read().strip() != text.strip():
+                    print(f"  differs: {path}")
+            return
+        if not asc.dry_run:
+            os.makedirs(os.path.dirname(full), exist_ok=True)
+            with open(full, "w", encoding="utf-8") as f:
+                f.write(text.strip() + "\n")
+        print(f"  new: {path}")
+
+    infos = asc.get(f"/apps/{app['id']}/appInfos")
+    info = next((i for i in infos if i["attributes"].get("appStoreState") in EDITABLE), infos[0])
+    for loc in asc.get(f"/appInfos/{info['id']}/appInfoLocalizations"):
+        for name, attribute in APP_INFO.items():
+            put(f"ios/metadata/{loc['attributes']['locale']}/{name}.txt", loc["attributes"].get(attribute))
+    for loc in asc.get(f"/apps/{app['id']}/betaAppLocalizations"):
+        put(f"ios/testflight/description_{loc['attributes']['locale']}.txt", loc["attributes"].get("description"))
+
+    versions = [v for v in asc.get(f"/apps/{app['id']}/appStoreVersions") if v["attributes"]["appStoreState"] in EDITABLE]
+    versions.sort(key=lambda v: v["attributes"]["platform"] != "IOS")  # iOS first: the others only add what differs
+    first = {}
+    for version in versions:
+        folder = PLATFORM_FOLDERS[version["attributes"]["platform"]]
+        for loc in asc.get(f"/appStoreVersions/{version['id']}/appStoreVersionLocalizations"):
+            lang = loc["attributes"]["locale"]
+            for name, attribute in VERSION.items():
+                text = loc["attributes"].get(attribute)
+                if first.setdefault((lang, name), text) == text:
+                    put(f"ios/metadata/{lang}/{name}.txt", text)
+                else:
+                    put(f"{folder}/metadata/{lang}/{name}.txt", text)
+            for group in asc.get(f"/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets"):
+                kind = group["attributes"]["screenshotDisplayType"]
+                target, prefix = SHOTS.get(kind, (folder, kind.lower()))
+                out = os.path.join(root, target, "screenshots", lang)
+                have = [f for f in os.listdir(out) if f.startswith(prefix)] if os.path.isdir(out) else []
+                shots = asc.get(f"/appScreenshotSets/{group['id']}/appScreenshots")
+                if have:
+                    if len(have) != len(shots):
+                        print(f"  differs: {target}/screenshots/{lang}/{prefix}_*: {len(have)} files, {len(shots)} in App Store Connect")
+                    continue
+                for number, shot in enumerate(shots, 1):
+                    image = shot["attributes"].get("imageAsset")
+                    if not image:
+                        print(f"  not processed yet: {shot['attributes'].get('fileName')}")
+                        continue
+                    name = shot_name(prefix, number, shot["attributes"].get("fileName") or "")
+                    print(f"  new: {target}/screenshots/{lang}/{name}")
+                    if asc.dry_run:
+                        continue
+                    url = image["templateUrl"]
+                    for key, value in (("{w}", image["width"]), ("{h}", image["height"]), ("{c}", "bb"), ("{f}", "png")):
+                        url = url.replace(key, str(value))
+                    with urllib.request.urlopen(url, timeout=60) as response:
+                        data = response.read()
+                    os.makedirs(out, exist_ok=True)
+                    with open(os.path.join(out, name), "wb") as f:
+                        f.write(data)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bundle", required=True)
@@ -175,6 +265,7 @@ def main():
     p.add_argument("--group", action="append", default=[])
     p.add_argument("--wait", type=float, default=0, help="minutes to wait until the build is processed")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--pull", action="store_true", help="file the store entry under store/ instead")
     a = p.parse_args()
 
     key_id, issuer = os.environ.get("ASC_KEY_ID"), os.environ.get("ASC_ISSUER_ID")
@@ -191,6 +282,9 @@ def main():
         raise SystemExit(f"error: no app with bundle id {a.bundle} in App Store Connect – create it there first")
     app = apps[0]
     print(f"{app['attributes']['name']} ({a.bundle})")
+    if a.pull:
+        pull(asc, app, os.path.dirname(a.store.rstrip("/")))
+        return
 
     # App info: the one that can still be edited.
     infos = asc.get(f"/apps/{app['id']}/appInfos")

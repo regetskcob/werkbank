@@ -479,6 +479,43 @@ check "upload-apple: a lost connection is retried, not signed by hand" \
   '! FAKE_UPLOAD="The network connection was lost" apple upload-apple "$ap/x.xcarchive" &&
    [ "$(grep -c xcodebuild "$APPLE_LOG")" = 2 ] && ! grep -q altool "$APPLE_LOG"'
 
+# Native Apple app: project.yml instead of pubspec.yaml.
+flutter_repo="$repo"
+repo="$tmp/native"
+mkdir -p "$repo/tool"
+git -C "$repo" init -q
+printf 'name: Demo\nsettings:\n  base:\n    MARKETING_VERSION: "1.4"   # Store\n    CURRENT_PROJECT_VERSION: "7"\ntargets:\n  Other:\n    MARKETING_VERSION: "9.9"\n' >"$repo/project.yml"
+printf '#!/bin/sh\ntouch build-ran\nexit "${CHECK_EXIT:-0}"\n' >"$repo/tool/check.sh"
+printf 'build-ran\n' >"$repo/.gitignore"
+chmod +x "$repo/tool/check.sh"
+git -C "$repo" add project.yml tool .gitignore
+add Apps/Main/App.swift
+add Apps/Main/Assets.xcassets/icon.png
+add DemoKit/Package.swift
+add Config/Demo.storekit
+add store/macos/screenshots/de-DE/mac_01_start.png
+expect_ok "native: layout" layout
+check "native: version from project.yml" '[ "$("$wb" version)" = "1.4+7" ] && [ "$("$wb" version build)" = 7 ]'
+expect_ok "native: verify runs tool/check.sh" verify
+check "native: check.sh ran" '[ -f build-ran ]'
+check "native: verify fails with check.sh" '! CHECK_EXIT=1 "$wb" verify'
+check "native: product version" 'out=$("$wb" release --dry-run 2>&1 || true); grep -q "app 1.4+7" <<<"$out"'
+add store/ios/testflight/whats_new_7_de-DE.txt
+add store/ios/testflight/whats_new_7_en-US.txt
+expect_ok "native: notes need no Play file" notes
+add Widget/Widget.swift
+expect_fail "native: target folder outside Apps/" layout
+repo="$flutter_repo"
+add Apps/Main/App.swift
+expect_fail "layout: Apps/ is only for native apps" layout
+git -C "$repo" rm -q -f Apps/Main/App.swift
+check "asc --pull: file names" 'python3 -c "
+import sys; sys.path.insert(0, \"$(dirname "$wb")/../lib\")
+from asc import shot_name as n
+assert n(\"iphone69\", 1, \"iphone69_01_Wer spielt.png\") == \"iphone69_01_wer_spielt.png\"
+assert n(\"mac\", 2, \"mac-2-library.png\") == \"mac_02_library.png\"
+assert n(\"tv\", 3, \"03.png\") == \"tv_03_03.png\""'
+
 expect_fail "android without key.properties" android
 expect_fail "unknown command" frobnicate
 

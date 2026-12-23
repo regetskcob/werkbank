@@ -1,7 +1,9 @@
 # Standard für App-Repos
 
-Gilt für alle Flutter-App-Repos (Busclear, Panzergefecht, Jagdaufseher, Kalkar
-kompakt und alle neuen). Ziel: Jedes Projekt läuft gleich ab und legt gleich ab. Was ein
+Gilt für alle App-Repos: Flutter (Busclear, Panzergefecht, Bahnbaron, Jagdaufseher, Kalkar
+kompakt, Streuwerk …), native Apps für Apple-Geräte (Blende, Kontor, Morgenausgabe,
+Rechenfaden, Tourenfuchs) und alle neuen. Was davon auch für Repos ohne App gilt, steht
+unter [Andere Repos](#andere-repos). Ziel: Jedes Projekt läuft gleich ab und legt gleich ab. Was ein
 Projekt anders macht, steht in seiner `CLAUDE.md` und in `tool/werkbank.conf`.
 
 ## Ordnerstruktur
@@ -30,19 +32,47 @@ Wurzeldateien: `README.md`, `CLAUDE.md`, `LICENSE`, bei offenen Projekten `CONTR
 Weitere Wurzelordner nur für eigenständige Produkte neben der App (z. B. `ha-addon/`,
 `box/` bei Busclear), eingetragen in `WB_TOP_EXTRA`.
 
+### Native Apps
+
+Apps mit XcodeGen (`project.yml`, kein `pubspec.yaml`) legen genauso ab. Statt `lib/` und der
+Plattformordner haben sie:
+
+| Ordner | Inhalt |
+|---|---|
+| `Apps/<Ziel>/` | je Ziel ein Ordner mit Quellen, `Info.plist`, Entitlements und Katalogen (App, Uhr, Widget, Erweiterungen); Namen überall gleich: `App` (Haupt-App), `Watch`, `TV`, `Widgets`, `ShareExtension`, `SafariExtension`, `PhotosExtension`; Code, den mehrere nutzen, in `Shared` |
+| `<Name>Kit/` | Swift-Paket mit der Logik ohne Oberfläche, samt Tests. Ist das Repo selbst das Paket: `Package.swift`, `Sources/`, `Tests/` in der Wurzel |
+| `Tests/`, `UITests/` | Tests, die am Xcode-Projekt hängen |
+| `Config/` | Einstellungen des Projekts: `*.xcconfig`, StoreKit-Testdatei (`<App>.storekit`), Entitlements je Konfiguration in `Config/Entitlements/` |
+
+Das Xcode-Projekt entsteht aus `project.yml` und ist ignoriert. Die Version steht nur dort
+(`MARKETING_VERSION`, `CURRENT_PROJECT_VERSION`); `werkbank version` liest den ersten Eintrag.
+Tests und Builds stehen in `tool/check.sh`, `tool/release.sh verify` ruft es nach der
+Ordnerprüfung auf.
+
+### Andere Repos
+
+Pakete, Webseiten, Hardware und Einrichtung haben keine gemeinsame `verify`-Prüfung, aber
+dieselben Namen: `README.md` (was es ist, wie man es benutzt), `CLAUDE.md` (Regeln für die
+Arbeit daran), bei öffentlichen `LICENSE`, `docs/` für Doku mit Bildern in
+`docs/images/<thema>/`, `tool/` für Skripte. In der Wurzel liegen keine Medien und keine
+losen Arbeitsdateien.
+
 ### `store/`
 
 ```
 store/
   ios/metadata/                    der fastlane-deliver-Baum: <de-DE|en-US>/ mit den Texten,
                                    dazu review_information/, copyright.txt, Kategorien
-  ios/screenshots/<de-DE|en-US>/   fertige Screenshots, Präfix nach Gerät: iphone69_01_<name>.png, ipad13_…
+  ios/screenshots/<de-DE|en-US>/   fertige Screenshots, Präfix nach Gerät: iphone69_01_<name>.png, iphone63_…, ipad13_…
+  ios/testflight/                  Beschreibung und „Was testen“ je Build
   ios/review/                      weitere Hinweise und Bilder für die App-Prüfung (was deliver
                                    nicht hochlädt)
   android/metadata/<de-DE|en-US>/  Texte und images/ im fastlane-supply-Format
                                    (images/phoneScreenshots/, sevenInchScreenshots/, tenInchScreenshots/,
                                    featureGraphic.png, icon.png)
-  macos/screenshots/<de-DE|en-US>/
+  macos/screenshots/<de-DE|en-US>/   mac_01_<name>.png
+  tvos/screenshots/, watchos/screenshots/   ebenso, tv_01_… und watch_01_…
+  <macos|tvos>/metadata/<lang>/    nur Texte, die von ios/metadata/ abweichen
   raw/<gerät>/<de|en>/             Rohaufnahmen vor dem Rahmen (gerät: iphone, ipad, android-phone,
                                    android-tablet, mac, …); Querformat als <de|en>-land
   graphics/                        Banner, OG-Bilder und andere Store-Grafiken
@@ -78,7 +108,7 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `graphics` | aus `store/raw/` die fertigen Bilder in `store/<plattform>/…` | Projekt |
 | `site` | Landingpage bauen und ausliefern | `werkbank site` (Abschnitt Landingpages) |
 
-- **Version** nur in `pubspec.yaml` (`x.y.z+build`); Skripte lesen sie mit `werkbank version`.
+- **Version** nur in `pubspec.yaml` (`x.y.z+build`), bei nativen Apps in `project.yml`; Skripte lesen sie mit `werkbank version`.
 - **CI** läuft auf Pull Requests (Linux) mit denselben Schritten wie `verify --quick`; teure
   Builds (macOS, Windows) nur auf Tag oder von Hand. Release-Builds entstehen lokal.
 - **Stempel statt doppelter Prüfung:** Actions-Minuten privater Repos sind knapp (3.000 im
@@ -215,7 +245,7 @@ technisch schreiben und haben zusätzlich `### Upgrade` mit dem, was beim Wechse
 Zu jedem Store-Build gehören Texte, die zum Upload fertig daliegen:
 
 ```
-store/ios/testflight/whats_new_<build>_<de-DE|en-US>.txt   „Was testen“ für TestFlight, ≤ 4000 Zeichen, persönlich: Neues als Einladung (ihr), Testkauf-Hinweis, Feedback-Weg, Gruß „Daniel“
+store/ios/testflight/whats_new_<build>_<de-DE|en-US>.txt   „Was testen“ für TestFlight, ≤ 4000 Zeichen, Aufbau unten
 store/android/play-notes-<build>.txt                      ein Block je Sprache: <de-DE>…</de-DE>, je ≤ 500 Zeichen
 ```
 
@@ -224,6 +254,28 @@ store/android/play-notes-<build>.txt                      ein Block je Sprache: 
 gilt der Text als fehlend: Die PR-Titel sind englisch und technisch, die Texte schreibt
 Claude oder du in Nutzersprache. `werkbank notes` prüft und legt den Play-Block in die
 Zwischenablage; `upload-play` nimmt ihn mit.
+
+**TestFlight-Texte sind überall gleich gebaut** und sprechen mit „du“ wie App und Store.
+Leere Teile entfallen; Englisch hat denselben Aufbau, wenn die App Englisch kann.
+
+```
+description_<lang>.txt                      whats_new_<build>_<lang>.txt
+<Ein, zwei Sätze: was die App ist.>         Neu in diesem Build:
+                                            • …
+Zum Testen:
+• …                                         Bitte ausprobieren:
+                                            • …
+Gut zu wissen: <Voraussetzung, Käufe>
+                                            Gut zu wissen: <Käufe, Daten, Voraussetzung>
+Feedback gerne per Screenshot direkt
+aus TestFlight oder an <Adresse>.           Feedback gerne per Screenshot direkt aus
+                                            TestFlight oder an <Adresse>.
+
+                                            Viel Spaß beim Testen – Daniel
+```
+
+Die Beschreibung ist nicht der Store-Text, sondern höchstens rund 1000 Zeichen. Die Adresse
+ist die des Produkts und dieselbe wie in `feedback_email.txt`, nie eine private.
 
 **Inhalt der Store-Texte:** Nur was sich in der App selbst ändert, in Nutzersprache. Nicht
 hinein gehören Add-on, Server, Box, Website, CI, Tests, Werkzeuge und Release-Skript; die
@@ -299,7 +351,13 @@ allen genannten Gruppen geben und für externe Gruppen einmal zur Beta-Prüfung 
 eine Gruppe, legt `asc` sie intern an; externe Gruppen legt man in App Store Connect an.
 
 Versionstexte schreibt es nur, solange in App Store Connect eine Version in Vorbereitung ist;
-die Version legt man dort selbst an. Screenshots lädt es noch nicht hoch. Kontaktdaten des
+die Version legt man dort selbst an. Screenshots lädt es noch nicht hoch.
+
+`werkbank asc --pull` geht den umgekehrten Weg: Es legt Texte und Screenshots der Version in
+Vorbereitung unter `store/` ab, wo noch keine Datei liegt, und nennt, was abweicht. So steht im
+Repo, was im Store steht, auch wenn es dort von Hand eingetragen wurde. Kontaktdaten holt es nie.
+
+Kontaktdaten des
 Reviews sind persönlich: In einem öffentlichen Repo gehören sie nicht nach `store/`, dann bleibt
 `review_information/` weg und man pflegt sie in App Store Connect.
 
@@ -389,7 +447,7 @@ optional; Vorlage: `werkbank.conf.example` im werkbank-Repo.
 
 | Name | Standard | Wofür |
 |---|---|---|
-| `WB_APP` | `name` aus `pubspec.yaml` | Dateinamen der Release-Dateien, Symbolordner |
+| `WB_APP` | `name` aus `pubspec.yaml` oder `project.yml` | Dateinamen der Release-Dateien, Symbolordner |
 | `WB_TOP_EXTRA` | – | weitere Wurzeleinträge (Regex-Alternativen) |
 | `WB_MEDIA_EXTRA` | – | weitere Medienordner (Regex, mit `/` am Ende) |
 | `WB_FORMAT_PATHS` | vorhandene von `lib test integration_test test_driver` | Pfade für `dart format` |
