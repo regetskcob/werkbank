@@ -32,6 +32,62 @@ expect_ok "layout: standard repository" layout
 check "version" '[ "$("$wb" version)" = "1.2.3+45" ]'
 check "version name" '[ "$("$wb" version name)" = "1.2.3" ]'
 check "version build" '[ "$("$wb" version build)" = "45" ]'
+# Without +build the commits are counted; the texts then carry no number.
+cnt="$tmp/count"
+git init -q -b main "$cnt"
+printf 'name: count_app\nversion: 2.1.0\n' >"$cnt/pubspec.yaml"
+git -C "$cnt" add -A
+for i in 1 2 3; do git -C "$cnt" -c user.name=t -c user.email=t@e commit -q --allow-empty -m "c$i"; done
+cw() { (cd "$cnt" && "$wb" "$@"); }
+check "version: counts the commits without +build" '[ "$(cw version)" = 2.1.0+3 ] && [ "$(cw version build)" = 3 ] && [ "$(cw version name)" = 2.1.0 ]'
+check "version: WB_BUILD overrides the count" '[ "$(WB_BUILD=9 cw version)" = 2.1.0+9 ] && ! WB_BUILD=x cw version'
+check "version: a shallow clone is refused, the name still works" \
+  'git clone -q --depth 1 "file://$cnt" "$tmp/shallow" && cd "$tmp/shallow" && ! "$wb" version && [ "$("$wb" version name)" = 2.1.0 ]'
+check "build args: only where commits are counted" \
+  '. "$(dirname "$wb")/../lib/common.sh"; [ -z "$(wb_build_args)" ] && cd "$cnt" && [ "$(wb_build_args)" = --build-number=3 ]'
+check "notes: files without a number, from the draft to complete" \
+  'cw notes --draft; cd "$cnt" && [ -f store/android/play-notes.txt ] && grep -q ENTWURF store/ios/testflight/whats_new_de-DE.txt && ! cw notes &&
+   for l in de-DE en-US; do echo Neu. >"store/ios/testflight/whats_new_$l.txt"; done &&
+   printf "<de-DE>\nNeu.\n</de-DE>\n<en-US>\nNew.\n</en-US>\n" >store/android/play-notes.txt && cw notes'
+git -C "$cnt" add -A
+git -C "$cnt" -c user.name=t -c user.email=t@e commit -q -m texts
+git -C "$cnt" -c user.name=t -c user.email=t@e tag -a v2.1.0+4 -m v
+check "notes: text of the last tag is named, --draft starts a new one" \
+  'cw notes 2>"$tmp/err" && grep -q "still the text of v2.1.0+4" "$tmp/err" && ! cw notes --draft; grep -q ENTWURF "$cnt/store/ios/testflight/whats_new_de-DE.txt"'
+nat="$tmp/native"
+git init -q -b main "$nat"
+printf 'name: Nat\nsettings:\n  MARKETING_VERSION: "1.2"\n  CURRENT_PROJECT_VERSION: "0"\n' >"$nat/project.yml"
+git -C "$nat" add -A
+git -C "$nat" -c user.name=t -c user.email=t@e commit -q -m one
+check "version: native app, build 0 counts the commits" '[ "$(cd "$nat" && "$wb" version)" = 1.2+1 ]'
+check "version: native app keeps a number of its own" 'cd "$nat" && sed -i.bak "s/\"0\"/\"7\"/" project.yml && [ "$("$wb" version)" = 1.2+7 ]; git checkout -q project.yml; rm project.yml.bak'
+mkdir -p "$tmp/natbin"
+printf '#!/usr/bin/env bash\nmkdir -p Nat.xcodeproj\n' >"$tmp/natbin/xcodegen"
+cat >"$tmp/natbin/xcodebuild" <<'FAKE'
+#!/usr/bin/env bash
+for a in "$@"; do
+  case "$a" in CURRENT_PROJECT_VERSION=*) n=${a#*=} ;; esac
+  [ "${prev:-}" = -archivePath ] && out=$a
+  prev=$a
+done
+mkdir -p "$out"
+python3 -c 'import plistlib, sys; plistlib.dump({"ApplicationProperties": {"CFBundleVersion": sys.argv[2]}}, open(sys.argv[1], "wb"))' "$out/Info.plist" "${FAKE_BUILD:-$n}"
+FAKE
+chmod +x "$tmp/natbin/"*
+check "archive: native app with the counted build number" \
+  'cd "$nat" && env -u ASC_KEY_ID PATH="$tmp/natbin:$PATH" "$wb" archive Nat ios && [ -d build/release/Nat-ios-1.2+1.xcarchive ]; r=$?; rm -rf build Nat.xcodeproj; [ $r = 0 ]'
+check "archive: another number in the archive fails" \
+  'cd "$nat" && ! env -u ASC_KEY_ID FAKE_BUILD=5 PATH="$tmp/natbin:$PATH" "$wb" archive Nat ios; r=$?; rm -rf build Nat.xcodeproj; [ $r = 0 ]'
+
+# The Flutter version pinned in the CI goes first in the PATH, a missing one is named.
+mkdir -p "$cnt/.github/workflows" "$tmp/home/flutter/3.1.2/bin"
+printf 'jobs:\n  a:\n    with:\n      flutter-version: "3.1.2" # pin\n' >"$cnt/.github/workflows/ci.yml"
+printf '#!/bin/sh\n' >"$tmp/home/flutter/3.1.2/bin/flutter"
+chmod +x "$tmp/home/flutter/3.1.2/bin/flutter"
+# shellcheck source=/dev/null
+fl() { (cd "$cnt" && unset CI && export HOME="$1" && . "$(dirname "$wb")/../lib/common.sh" && wb_load_conf && "${@:2}"); }
+check "flutter: the version the CI pins is used" '[ "$(fl "$tmp/home" command -v flutter)" = "$tmp/home/flutter/3.1.2/bin/flutter" ] && [ -z "$(fl "$tmp/home" wb_flutter_check 2>&1)" ]'
+check "flutter: a missing pinned version is named" 'fl "$tmp" wb_flutter_check 2>"$tmp/err"; grep -q "Flutter 3.1.2" "$tmp/err"'
 check "runs from a subfolder" 'cd lib && "$wb" layout'
 
 echo x >"$repo/untracked.txt"
@@ -298,9 +354,26 @@ check "push: the stamped HEAD gets status werkbank/verify" \
   'export GH_LOG="$tmp/gh1.log"; PATH="$tmp/ghbin:$PATH" sw wb_push -q -u origin main >/dev/null 2>&1 &&
    grep -q "statuses/$(git -C "$st" rev-parse HEAD) -f state=success -f context=werkbank/verify" "$GH_LOG"'
 git -C "$st" -c user.name=t -c user.email=t@e commit -q --allow-empty -m two
-check "push: a commit after verify gets no status, the push still happens" \
-  'export GH_LOG="$tmp/gh2.log"; PATH="$tmp/ghbin:$PATH" sw wb_push -q >/dev/null 2>"$tmp/err" &&
+mkdir -p "$st/tool"
+printf '#!/bin/sh\necho "$*" >>"$VERIFY_LOG"\nexit "${VERIFY_EXIT:-0}"\n' >"$st/tool/release.sh"
+chmod +x "$st/tool/release.sh"
+git -C "$st" add tool
+git -C "$st" -c user.name=t -c user.email=t@e commit -q -m "release.sh"
+export VERIFY_LOG="$tmp/verify.log"
+check "push: an unchecked commit is verified first, a failure pushes nothing" \
+  '! PATH="$tmp/ghbin:$PATH" GH_LOG=/dev/null VERIFY_EXIT=1 sw wb_push -q 2>"$tmp/err" && grep -q "nothing was pushed" "$tmp/err" &&
+   [ "$(cat "$VERIFY_LOG")" = verify ] &&
+   [ "$(git --git-dir="$tmp/stamp-origin.git" rev-parse main)" != "$(git -C "$st" rev-parse HEAD)" ]'
+check "push: uncommitted changes are refused" \
+  'echo x >"$st/new.txt"; ! sw wb_push -q 2>"$tmp/err"; r=$?; rm "$st/new.txt"; [ $r = 0 ] && grep -q "uncommitted changes" "$tmp/err"'
+check "push --no-verify: no check, no status, the push still happens" \
+  'rm -f "$VERIFY_LOG"; export GH_LOG="$tmp/gh2.log"; PATH="$tmp/ghbin:$PATH" sw wb_push -q --no-verify >/dev/null 2>"$tmp/err" &&
    [ ! -s "$GH_LOG" ] && grep -q "CI runs in full" "$tmp/err" &&
+   [ ! -f "$VERIFY_LOG" ] &&
+   [ "$(git --git-dir="$tmp/stamp-origin.git" rev-parse main)" = "$(git -C "$st" rev-parse HEAD)" ]'
+git -C "$st" -c user.name=t -c user.email=t@e commit -q --allow-empty -m checked
+check "push: a green check pushes" \
+  'PATH="$tmp/ghbin:$PATH" GH_LOG=/dev/null sw wb_push -q && grep -q verify "$VERIFY_LOG" &&
    [ "$(git --git-dir="$tmp/stamp-origin.git" rev-parse main)" = "$(git -C "$st" rev-parse HEAD)" ]'
 
 sw wb_stamp_verified >/dev/null
