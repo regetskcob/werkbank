@@ -418,6 +418,58 @@ check "asc: DER signature becomes r||s of 32 bytes each" \
 r = asc.der_to_raw(bytes([0x30, 0x46, 0x02, 0x21, 0]) + bytes([0x80] * 32) + bytes([0x02, 0x21, 0]) + bytes([0x81] * 32)); \
 assert r == bytes([0x80] * 32 + [0x81] * 32); \
 assert asc.der_to_raw(bytes([0x30, 0x06, 0x02, 0x01, 5, 0x02, 0x01, 7])) == bytes(31) + bytes([5]) + bytes(31) + bytes([7])"'
+# Two platforms of one build are never done at the same moment; Apple's 401 after an upload.
+cat >"$tmp/asc_test.py" <<'PY'
+import contextlib, io, sys, urllib.error
+sys.path.insert(0, sys.argv[1])
+import asc
+clock = [0.0]
+asc.time.time = lambda: clock[0]
+asc.time.sleep = lambda s: clock.__setitem__(0, clock[0] + s)
+def b(platform, state="VALID"): return {"_platform": platform, "attributes": {"processingState": state}}
+def run(rounds, platforms, wait, need=True):
+    clock[0] = 0.0
+    left = list(rounds)
+    find = lambda: left.pop(0) if len(left) > 1 else left[0]
+    with contextlib.redirect_stdout(io.StringIO()):
+        try: return [x["_platform"] for x in asc.wait_for_builds(find, "7", platforms, wait, need)]
+        except SystemExit as e: return str(e)
+mac, ios = b("MAC_OS"), b("IOS")
+assert run([[], [mac], [mac, b("IOS", "PROCESSING")], [mac, ios]], ["IOS", "MAC_OS"], 5) == ["MAC_OS", "IOS"]
+assert run([[], [], [ios]], ["IOS"], 5) == ["IOS"]
+assert "for iOS is not in App Store Connect" in run([[mac]], ["IOS", "MAC_OS"], 2)
+assert run([[mac]], [], 0) == ["MAC_OS"]
+assert "still processing" in run([[b("IOS", "PROCESSING")]], ["IOS"], 1)
+assert run([[b("IOS", "PROCESSING")]], ["IOS"], 0, need=False) == ["IOS"]
+assert "for iOS is INVALID" in run([[b("IOS", "INVALID")]], ["IOS"], 0)
+
+answers, seen = [], []
+class Reply(io.BytesIO):
+    pass
+def urlopen(request, timeout):
+    seen.append(request.get_header("Authorization"))
+    code = answers.pop(0)
+    if code == 200: return Reply(b'{"data": []}')
+    raise urllib.error.HTTPError(request.full_url, code, "", {}, io.BytesIO(b"{}"))
+asc.urllib.request.urlopen = urlopen
+def call(codes):
+    answers[:], seen[:] = codes, []
+    tokens = iter("abcdefgh")
+    a = asc.Asc(lambda: next(tokens), False)
+    try: return a.get("/apps"), list(seen), a
+    except SystemExit as e: return str(e)[:32], list(seen), a
+assert call([401, 200])[:2] == ([], ["Bearer a", "Bearer b"])
+assert call([401, 401, 401])[1] == ["Bearer a", "Bearer b", "Bearer c"]
+assert call([403])[1] == ["Bearer a"]
+_, _, a = call([200])
+clock[0] += 16 * 60
+answers[:], seen[:] = [200], []
+a.get("/apps")
+assert seen == ["Bearer b"]
+PY
+check "asc: waits for every named platform, renews the token" 'python3 "$tmp/asc_test.py" "$(dirname "$wb")/../lib"'
+check "asc --platform needs a known name" \
+  '! python3 "$(dirname "$wb")/../lib/asc.py" --bundle x --store y --build 7 --platform iphone 2>/dev/null'
 # Apple signing without an account in Xcode: fake flutter, xcodebuild, xcrun and
 # security; the "profiles" are plain plists.
 ap="$tmp/apple"
