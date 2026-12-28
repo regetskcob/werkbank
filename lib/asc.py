@@ -6,7 +6,8 @@ the API token), so no fastlane, Ruby or Apple client library is needed.
 Called by `werkbank asc`.
 
     asc.py --bundle <id> --store store/ios --langs "de-DE en-US"
-           [--build <number>] [--group <name>]... [--wait <minutes>] [--dry-run]
+           [--build <number>] [--platform ios|macos|tvos|visionos]...
+           [--group <name>]... [--wait <minutes>] [--dry-run]
 
 What it reads (every file optional; a missing one leaves that field alone):
 
@@ -24,8 +25,11 @@ With --build, that build gets its "What to test" on every platform it was upload
 for (iOS, macOS, tvOS, visionOS), and with --group each is added to that TestFlight
 group (repeatable). A missing group is created as internal. For an external group
 the build is also submitted to Apple's beta review, once per build. --wait waits
-up to that many minutes until Apple has processed the build. Version texts are
-written only when App Store Connect has a version in preparation.
+up to that many minutes until Apple has processed the build. Apple needs a
+different time for each platform, so an upload names its own with --platform
+(repeatable): only those get text and groups, and one that does not show up in
+time is an error. Without --platform it takes what is there and says what that
+was. Version texts are written only when App Store Connect has a version in preparation.
 
 --pull goes the other way: it files the texts and screenshots of the version in
 preparation under store/, only where there is no file yet, and names texts that
@@ -65,6 +69,7 @@ REVIEW = {
 }
 # Plattformen, auf denen ein Build gleicher Nummer liegen kann, und ihr Name in der Ausgabe.
 PLATFORMS = ["IOS", "MAC_OS", "TV_OS", "VISION_OS"]
+PLATFORM_ARGS = {"ios": "IOS", "macos": "MAC_OS", "tvos": "TV_OS", "visionos": "VISION_OS"}
 PLATFORM_NAMES = {"IOS": "iOS", "MAC_OS": "macOS", "TV_OS": "tvOS", "VISION_OS": "visionOS"}
 
 LIMITS = {"name": 30, "subtitle": 30, "keywords": 100, "promotionalText": 170, "description": 4000, "whatsNew": 4000}
@@ -98,9 +103,34 @@ def token(key_id, issuer, key_path):
 
 
 class Asc:
-    def __init__(self, jwt, dry_run):
-        self.jwt = jwt
+    # Apple's tokens live for 20 minutes, waiting for a build can take longer.
+    TOKEN_AGE = 15 * 60
+
+    def __init__(self, new_token, dry_run):
+        self.new_token = new_token
         self.dry_run = dry_run
+        self.renew()
+
+    def renew(self):
+        self.jwt = self.new_token()
+        self.since = time.time()
+
+    def open(self, method, url, data):
+        """Right after an upload Apple now and then answers 401 to a valid token. Such a
+        request was not carried out, so it goes out again with a fresh one, at most twice."""
+        if time.time() - self.since > self.TOKEN_AGE:
+            self.renew()
+        for attempt in range(3):
+            request = urllib.request.Request(url, data=data, method=method, headers={
+                "Authorization": f"Bearer {self.jwt}", "Content-Type": "application/json"})
+            try:
+                with urllib.request.urlopen(request, timeout=60) as response:
+                    return response.read()
+            except urllib.error.HTTPError as e:
+                if e.code != 401 or attempt == 2:
+                    raise
+            time.sleep(5 * (attempt + 1))
+            self.renew()
 
     def call(self, method, path, body=None, query=None):
         url = path if path.startswith("http") else API + path
@@ -110,11 +140,8 @@ class Asc:
             print(f"  would {method} {path}")
             return {"data": {"id": "dry-run", "attributes": {}}}
         data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(url, data=data, method=method, headers={
-            "Authorization": f"Bearer {self.jwt}", "Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(request, timeout=60) as response:
-                text = response.read()
+            text = self.open(method, url, data)
         except urllib.error.HTTPError as e:
             detail = e.read().decode(errors="replace")
             try:
@@ -257,12 +284,47 @@ def pull(asc, app, root):
                         f.write(data)
 
 
+def platform_list(builds):
+    return ", ".join(PLATFORM_NAMES.get(b["_platform"], b["_platform"]) for b in builds)
+
+
+def wait_for_builds(find_builds, number, platforms, wait, need_valid):
+    """The builds with this number, once Apple has processed them.
+
+    platforms: the ones that have to be there; empty: whatever there is. One platform
+    being done says nothing about the others, even when they were uploaded together."""
+    deadline = time.time() + wait * 60
+    while True:
+        builds = find_builds()
+        there = {b["_platform"] for b in builds}
+        missing = [PLATFORM_NAMES[x] for x in platforms if x not in there]
+        pending = [b for b in builds if b["attributes"].get("processingState") == "PROCESSING"]
+        if builds and not missing and not pending:
+            break
+        if time.time() >= deadline:
+            if missing or not builds:
+                what = f"build {number}" + (f" for {', '.join(missing)}" if missing else "")
+                raise SystemExit(f"error: {what} is not in App Store Connect (yet) – upload it, or wait until Apple has processed it")
+            if need_valid:
+                raise SystemExit(f"error: build {number} for {platform_list(pending)} is still processing – try again with --wait")
+            break
+        state = ([f"{', '.join(missing)} not there yet"] if missing else []) + ([f"{platform_list(pending)} processing"] if pending else [])
+        print(f"  build {number}: {', '.join(state) or 'not there yet'}, waiting …", flush=True)
+        time.sleep(30)
+    bad = [b for b in builds if b["attributes"].get("processingState") not in ("VALID", "PROCESSING")]
+    if bad:
+        raise SystemExit(f"error: build {number} for {platform_list(bad)} is {bad[0]['attributes'].get('processingState')} in App Store Connect")
+    return builds
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--bundle", required=True)
     p.add_argument("--store", required=True)
     p.add_argument("--langs", default="de-DE en-US")
     p.add_argument("--build")
+    p.add_argument("--platform", action="append", default=[], choices=sorted(PLATFORM_ARGS),
+                   help="only this platform of the build, and wait for it (repeatable)")
     p.add_argument("--group", action="append", default=[])
     p.add_argument("--wait", type=float, default=0, help="minutes to wait until the build is processed")
     p.add_argument("--dry-run", action="store_true")
@@ -273,7 +335,7 @@ def main():
     key = os.environ.get("ASC_KEY_PATH") or os.path.expanduser(f"~/.appstoreconnect/private_keys/AuthKey_{key_id}.p8")
     if not key_id or not issuer or not os.path.isfile(key):
         raise SystemExit("error: ASC_KEY_ID, ASC_ISSUER_ID and the key file are needed (STANDARD.md, Schlüssel)")
-    asc = Asc(token(key_id, issuer, key), a.dry_run)
+    asc = Asc(lambda: token(key_id, issuer, key), a.dry_run)
     langs = a.langs.split()
     meta = os.path.join(a.store, "metadata")
     tf = os.path.join(a.store, "testflight")
@@ -330,12 +392,15 @@ def main():
         sync_localized(asc, "betaAppLocalizations", "apps", app["id"], "app", existing, lang, values, "TestFlight")
 
     if not a.build:
+        if a.platform:
+            raise SystemExit("error: --platform needs a build number")
         return
+    wanted = [PLATFORM_ARGS[x] for x in dict.fromkeys(a.platform)]
     # Ein Build gleicher Nummer je Plattform (iOS, Mac, Apple TV, Vision): jeder bekommt den Text und die Gruppe.
     # Die Abfrage läuft je Plattform, weil App Store Connect ohne Plattform-Filter nicht immer alle liefert.
     def find_builds():
         found = []
-        for platform in PLATFORMS:
+        for platform in wanted or PLATFORMS:
             for b in asc.get("/builds", **{
                     "filter[app]": app["id"], "filter[version]": a.build,
                     "filter[preReleaseVersion.platform]": platform, "limit": "1"}):
@@ -344,23 +409,7 @@ def main():
 
     # Nach dem Upload braucht Apple einige Minuten: erst dann gibt es den Build, und erst gültige Builds
     # lassen sich Gruppen zuweisen.
-    deadline = time.time() + a.wait * 60
-    while True:
-        builds = find_builds()
-        pending = [b for b in builds if b["attributes"].get("processingState") == "PROCESSING"]
-        if builds and not pending:
-            break
-        if time.time() >= deadline:
-            if not builds:
-                raise SystemExit(f"error: build {a.build} is not in App Store Connect (yet) – upload it, or wait until Apple has processed it")
-            if a.group:
-                raise SystemExit(f"error: build {a.build} is still processing – try again with --wait")
-            break
-        print(f"  build {a.build}: {'processing' if builds else 'not there yet'}, waiting …", flush=True)
-        time.sleep(30)
-    bad = [b for b in builds if b["attributes"].get("processingState") not in ("VALID", "PROCESSING")]
-    if bad:
-        raise SystemExit(f"error: build {a.build} is {bad[0]['attributes'].get('processingState')} in App Store Connect")
+    builds = wait_for_builds(find_builds, a.build, wanted, a.wait, bool(a.group))
     texts = {}
     for lang in langs:
         # Counted build numbers: the file carries none (STANDARD.md, Version).
@@ -402,6 +451,8 @@ def main():
                 print(f"  group {name}: {label} added")
         if external:
             submit_beta_review(asc, build, label)
+    rest = "" if wanted else ", all there was – --platform waits for a certain one"
+    print(f"  build {a.build} done for {platform_list(builds)}{rest}")
 
 
 def submit_beta_review(asc, build, label):

@@ -102,7 +102,7 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `notes [--draft]` | Release-Texte des Builds vollständig? `--draft` legt Entwürfe aus den gemergten PRs an | `werkbank notes` |
 | `upload-apple <xcarchive>` | Archiv (iOS, macOS, tvOS) zu App Store Connect, mit dem API-Schlüssel oder sonst dem in Xcode angemeldeten Konto; scheitert die automatische Signatur, von Hand signiert | `werkbank upload-apple` |
 | `resolved` | schlägt fehl, solange ein Store-Build `ios/**/Package.resolved` oder `macos/**/Package.resolved` geändert hat | `werkbank resolved` |
-| `asc [build] [--group <name>]… [--wait <min>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` (mehrfach) die TestFlight-Gruppen, bei externen Gruppen samt Beta-Review; `--wait` wartet, bis Apple den Build verarbeitet hat | `werkbank asc` |
+| `asc [build] [--platform <name>]… [--group <name>]… [--wait <min>]` | App-Store-Connect-Texte aus `store/ios/` abgleichen (API-Schlüssel); mit Build dessen „Was testen“ auf jeder Plattform dieser Build-Nummer (iOS, macOS, tvOS, visionOS), mit `--group` (mehrfach) die TestFlight-Gruppen, bei externen Gruppen samt Beta-Review; `--wait` wartet, bis Apple den Build verarbeitet hat, mit `--platform` (`ios`, `macos`, `tvos`, `visionos`, mehrfach) auf genau diese Plattformen: Fehlt eine am Ende, ist das ein Fehler | `werkbank asc` |
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
 | `devicetest` | Integrationstests nacheinander auf allen angeschlossenen Geräten, Bericht in `build/devicetest/` | `werkbank devicetest` |
 | `shots` | Rohaufnahmen nach `store/raw/` | Projekt (Simulator über `werkbank sim`) |
@@ -369,6 +369,8 @@ geht jeder Upload (`ios --upload`, `release --upload`) gleich weiter: warten, bi
 verarbeitet hat (höchstens `WB_TF_WAIT` Minuten, Standard 30), „Was testen“ eintragen, den Build
 allen genannten Gruppen geben und für externe Gruppen einmal zur Beta-Prüfung einreichen. Fehlt
 eine Gruppe, legt `asc` sie intern an; externe Gruppen legt man in App Store Connect an.
+Jeder Upload wartet auf seine eigene Plattform. iOS und Mac mit derselben Build-Nummer dürfen
+also gleichzeitig hochgeladen werden, keiner bleibt ohne Text.
 
 Versionstexte schreibt es nur, solange in App Store Connect eine Version in Vorbereitung ist;
 die Version legt man dort selbst an. Screenshots lädt es noch nicht hoch.
