@@ -39,8 +39,8 @@ class Strip:
             sys.exit("error: no Chrome found (WB_CHROME=<path>)")
 
     def shoot(self, *job):
-        # Headless Chrome dies now and then when many run at once.
-        for wait in (1, 4, 0):
+        # Headless Chrome dies now and then on a busy machine.
+        for wait in (2, 10, 30, 0):
             try:
                 return self.once(*job)
             except (subprocess.SubprocessError, OSError):
