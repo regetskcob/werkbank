@@ -31,6 +31,13 @@ different time for each platform, so an upload names its own with --platform
 time is an error. Without --platform it takes what is there and says what that
 was. Version texts are written only when App Store Connect has a version in preparation.
 
+--shots replaces the screenshots of the versions in preparation (every platform)
+with those under store/<platform>/screenshots/<lang>/, sorted by file name. A set
+that already matches stays, and so does one the repository has no pictures for.
+The heroes go with them: store/hero/<lang>/header.png (3840×1646, product page) and
+search.png (3840×2560, search results).
+Nothing is submitted, and a version that waits for the review is left alone.
+
 --pull goes the other way: it files the texts and screenshots of the version in
 preparation under store/, only where there is no file yet, and names texts that
 differ. Contact data for the review is never fetched.
@@ -38,6 +45,7 @@ differ. Contact data for the review is never fetched.
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -217,6 +225,187 @@ def shot_name(prefix, number, original):
     return f"{prefix}_{number:02d}_{stem}.png"
 
 
+def png_size(path):
+    with open(path, "rb") as f:
+        head = f.read(24)
+    return int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+
+
+def local_shots(folder, prefix):
+    """The pictures of one device in store order; more than ten Apple does not take."""
+    if not os.path.isdir(folder):
+        return []
+    files = sorted(os.path.join(folder, f) for f in os.listdir(folder)
+                   if f.startswith(prefix + "_") and f.endswith(".png"))
+    if len(files) > 10:
+        raise SystemExit(f"error: {folder} has {len(files)} pictures for {prefix}, App Store Connect takes 10")
+    return files
+
+
+def display_type(platform, prefix, files):
+    if prefix == "watch":
+        return "APP_WATCH_SERIES_10" if png_size(files[0]) in ((416, 496), (374, 446)) else "APP_WATCH_ULTRA"
+    return next(k for k, (p, x) in SHOTS.items() if (p, x) == (platform, prefix))
+
+
+def upload_shot(asc, set_id, path):
+    with open(path, "rb") as f:
+        data = f.read()
+    made = asc.call("POST", "/appScreenshots", {"data": {
+        "type": "appScreenshots", "attributes": {"fileName": os.path.basename(path), "fileSize": len(data)},
+        "relationships": {"appScreenshotSet": {"data": {"type": "appScreenshotSets", "id": set_id}}}}})["data"]
+    if asc.dry_run:
+        return made["id"]
+    for part in made["attributes"]["uploadOperations"]:
+        request = urllib.request.Request(
+            part["url"], data=data[part["offset"]:part["offset"] + part["length"]], method=part["method"],
+            headers={h["name"]: h["value"] for h in part["requestHeaders"]})
+        with urllib.request.urlopen(request, timeout=300):
+            pass
+    asc.call("PATCH", f"/appScreenshots/{made['id']}", {"data": {
+        "type": "appScreenshots", "id": made["id"],
+        "attributes": {"uploaded": True, "sourceFileChecksum": hashlib.md5(data).hexdigest()}}})
+    return made["id"]
+
+
+def wait_for_shots(asc, set_id, minutes=10):
+    """Apple checks each picture after the upload; a refused one is an error."""
+    end = time.time() + minutes * 60
+    while True:
+        shots = asc.get(f"/appScreenshotSets/{set_id}/appScreenshots")
+        states = {x["attributes"]["fileName"]: x["attributes"].get("assetDeliveryState") or {} for x in shots}
+        for name, state in states.items():
+            if state.get("state") == "FAILED":
+                raise SystemExit(f"error: App Store Connect refused {name}: {state.get('errors')}")
+        if all(state.get("state") == "COMPLETE" for state in states.values()):
+            return
+        if time.time() > end:
+            raise SystemExit("error: App Store Connect is still checking the pictures; look again later")
+        time.sleep(5)
+
+
+def push_shots(asc, app, root, langs):
+    versions = [v for v in asc.get(f"/apps/{app['id']}/appStoreVersions")
+                if v["attributes"]["appStoreState"] in EDITABLE - {"WAITING_FOR_REVIEW"}]
+    if not versions:
+        print("  screenshots: no version in preparation in App Store Connect, left alone")
+    for version in versions:
+        platform = PLATFORM_FOLDERS[version["attributes"]["platform"]]
+        # The watch app has no version of its own: its pictures belong to the iPhone's.
+        folders = [platform] + (["watchos"] if platform == "ios" else [])
+        for loc in asc.get(f"/appStoreVersions/{version['id']}/appStoreVersionLocalizations"):
+            lang = loc["attributes"]["locale"]
+            if lang not in langs:
+                continue
+            sets = {x["attributes"]["screenshotDisplayType"]: x["id"]
+                    for x in asc.get(f"/appStoreVersionLocalizations/{loc['id']}/appScreenshotSets")}
+            for folder, prefix in ((p, x) for p, x in SHOTS.values() if p in folders):
+                files = local_shots(os.path.join(root, folder, "screenshots", lang), prefix)
+                if not files:
+                    continue
+                label = f"{version['attributes']['versionString']} {folder} {lang} {prefix}"
+                kind = display_type(folder, prefix, files)
+                old = asc.get(f"/appScreenshotSets/{sets[kind]}/appScreenshots") if kind in sets else []
+                sums = [hashlib.md5(open(f, "rb").read()).hexdigest() for f in files]
+                if [x["attributes"].get("sourceFileChecksum") for x in old] == sums:
+                    print(f"  {label}: unchanged")
+                    continue
+                if kind not in sets:
+                    sets[kind] = asc.call("POST", "/appScreenshotSets", {"data": {
+                        "type": "appScreenshotSets", "attributes": {"screenshotDisplayType": kind},
+                        "relationships": {"appStoreVersionLocalization": {
+                            "data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}})["data"]["id"]
+                for x in old:
+                    asc.call("DELETE", f"/appScreenshots/{x['id']}")
+                ids = [upload_shot(asc, sets[kind], f) for f in files]
+                asc.call("PATCH", f"/appScreenshotSets/{sets[kind]}/relationships/appScreenshots",
+                         {"data": [{"type": "appScreenshots", "id": x} for x in ids]})
+                if not asc.dry_run:
+                    wait_for_shots(asc, sets[kind])
+                print(f"  {label}: {len(old)} replaced by {len(ids)}")
+
+
+HEROES = {"header": ("PRODUCT_PAGE_HEADER_ASSET", (3840, 1646)),
+          "search": ("APP_STORE_SEARCH_RESULTS_ASSET", (3840, 2560))}
+
+
+def upload_library_image(asc, library, path, name):
+    """Puts a picture into the asset library and waits until Apple has checked it."""
+    with open(path, "rb") as f:
+        data = f.read()
+    made = asc.call("POST", "/appAssetLibraryImages", {"data": {
+        "type": "appAssetLibraryImages",
+        "attributes": {"fileName": os.path.basename(path), "fileSize": len(data),
+                       "category": "CREATIVE_ASSETS", "referenceName": name},
+        "relationships": {"assetLibrary": {"data": {"type": "appAssetLibraries", "id": library}}}}})["data"]
+    if asc.dry_run:
+        return made["id"]
+    for part in made["attributes"]["uploadOperations"]:
+        request = urllib.request.Request(
+            part["url"], data=data[part["offset"]:part["offset"] + part["length"]], method=part["method"],
+            headers={h["name"]: h["value"] for h in part["requestHeaders"]})
+        with urllib.request.urlopen(request, timeout=300):
+            pass
+    asc.call("PATCH", f"/appAssetLibraryImages/{made['id']}", {"data": {
+        "type": "appAssetLibraryImages", "id": made["id"], "attributes": {"uploaded": True}}})
+    end = time.time() + 600
+    while True:
+        a = asc.call("GET", f"/appAssetLibraryImages/{made['id']}")["data"]["attributes"]
+        if a["state"] == "FAILED":
+            raise SystemExit(f"error: App Store Connect refused {path}: {a.get('stateDetails')}")
+        if a["state"] not in ("AWAITING_UPLOAD", "UPLOAD_COMPLETE"):
+            return made["id"]
+        if time.time() > end:
+            raise SystemExit("error: App Store Connect is still checking the picture; look again later")
+        time.sleep(5)
+
+
+def push_heroes(asc, app, root, langs):
+    """store/hero/<lang>/header.png and search.png: the wide picture on the product
+    page and the one in the search results, for every version in preparation."""
+    found = {(lang, k): os.path.join(root, "hero", lang, k + ".png") for lang in langs for k in HEROES}
+    found = {k: v for k, v in found.items() if os.path.isfile(v)}
+    if not found:
+        return
+    for (_, surface), path in found.items():
+        if png_size(path) != HEROES[surface][1]:
+            raise SystemExit(f"error: {path} is {png_size(path)}, App Store Connect wants {HEROES[surface][1]}")
+    library, uploaded = asc.call("GET", f"/apps/{app['id']}/assetLibrary")["data"]["id"], {}
+    known = {x["attributes"]["referenceName"]: x["id"] for x in asc.get(f"/appAssetLibraries/{library}/images")
+             if x["attributes"]["state"] not in ("FAILED", "AWAITING_UPLOAD", "REJECTED", "ARCHIVED")}
+    for version in asc.get(f"/apps/{app['id']}/appStoreVersions"):
+        if version["attributes"]["appStoreState"] not in EDITABLE - {"WAITING_FOR_REVIEW"}:
+            continue
+        for loc in asc.get(f"/appStoreVersions/{version['id']}/appStoreVersionLocalizations"):
+            lang = loc["attributes"]["locale"]
+            if not any(k[0] == lang for k in found):
+                continue
+            answer = asc.call("GET", f"/appStoreVersionLocalizations/{loc['id']}/placements?include=image&limit=200")
+            names = {x["id"]: x["attributes"].get("referenceName") for x in answer.get("included", [])}
+            for surface, (kind, _) in HEROES.items():
+                path = found.get((lang, surface))
+                if not path:
+                    continue
+                name = f"{surface} {lang} {hashlib.md5(open(path, 'rb').read()).hexdigest()[:10]}"
+                label = f"{version['attributes']['versionString']} {version['attributes']['platform']} {lang} {surface}"
+                old = [x for x in answer["data"] if x["attributes"]["placementType"] == kind]
+                image = lambda x: ((x["relationships"].get("image") or {}).get("data") or {}).get("id")
+                if any(names.get(image(x)) == name for x in old):
+                    print(f"  {label}: unchanged")
+                    continue
+                if name not in known:
+                    known[name] = upload_library_image(asc, library, path, name)
+                for x in old:
+                    asc.call("DELETE", f"/appAssetLibraryPlacements/{x['id']}")
+                asc.call("POST", "/appAssetLibraryPlacements", {"data": {
+                    "type": "appAssetLibraryPlacements",
+                    "attributes": {"placementType": kind, "placementGroup": "DEFAULT_PROFILE"},
+                    "relationships": {
+                        "image": {"data": {"type": "appAssetLibraryImages", "id": known[name]}},
+                        "appStoreVersionLocalization": {"data": {"type": "appStoreVersionLocalizations", "id": loc["id"]}}}}})
+                print(f"  {label}: set")
+
+
 def pull(asc, app, root):
     """Files the store entry under [root]; existing files stay as they are."""
     def put(path, text):
@@ -328,6 +517,7 @@ def main():
     p.add_argument("--group", action="append", default=[])
     p.add_argument("--wait", type=float, default=0, help="minutes to wait until the build is processed")
     p.add_argument("--dry-run", action="store_true")
+    p.add_argument("--shots", action="store_true", help="replace the screenshots of the versions in preparation")
     p.add_argument("--pull", action="store_true", help="file the store entry under store/ instead")
     a = p.parse_args()
 
@@ -345,6 +535,10 @@ def main():
         raise SystemExit(f"error: no app with bundle id {a.bundle} in App Store Connect – create it there first")
     app = apps[0]
     print(f"{app['attributes']['name']} ({a.bundle})")
+    if a.shots:
+        push_shots(asc, app, os.path.dirname(a.store.rstrip("/")), langs)
+        push_heroes(asc, app, os.path.dirname(a.store.rstrip("/")), langs)
+        return
     if a.pull:
         pull(asc, app, os.path.dirname(a.store.rstrip("/")))
         return
@@ -421,13 +615,15 @@ def main():
     if a.group:
         existing_groups = asc.get(f"/apps/{app['id']}/betaGroups")
         for name in a.group:
-            group = next((g for g in existing_groups if g["attributes"]["name"] == name), None)
-            if group is None:
+            # An internal and an external group may share a name: the build goes to both.
+            named = [g for g in existing_groups if g["attributes"]["name"] == name]
+            if not named:
                 group = asc.call("POST", "/betaGroups", {"data": {
                     "type": "betaGroups", "attributes": {"name": name, "isInternalGroup": True},
                     "relationships": {"app": {"data": {"type": "apps", "id": app["id"]}}}}})["data"]
                 print(f"  group {name}: created (internal)")
-            groups.append(group)
+                named = [group]
+            groups.extend(named)
     for build in builds:
         platform = PLATFORM_NAMES.get(build["_platform"], build["_platform"])
         label = f"build {a.build} {platform}"

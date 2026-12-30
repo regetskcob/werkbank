@@ -51,6 +51,7 @@
 #WB_APP_TAG_PREFIX='app-v'
 #WB_STORE_LANGS='de-DE en-US'
 #WB_ASC_BUNDLE='de.example.app'         # iOS bundle id, for werkbank asc
+#WB_FEEDBACK_REPO='owner/feedback'     # reports from the app: commits naming feedback#12 tell issue 12 the version
 #WB_TF_GROUPS='Internals Beta'          # TestFlight groups after ios --upload (external ones go to beta review)
 #WB_PLAY_PACKAGE='de.example.app'
 #WB_PLAY_KEY=~/keys/my-app-play.json   # default ~/keys/<app>-play.json

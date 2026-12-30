@@ -74,6 +74,9 @@ store/
   macos/screenshots/<de-DE|en-US>/   mac_01_<name>.png
   tvos/screenshots/, watchos/screenshots/   ebenso, tv_01_… und watch_01_…
   <macos|tvos>/metadata/<lang>/    nur Texte, die von ios/metadata/ abweichen
+  frames.json                      Überschriften, Farben und Reihenfolge der Store-Bilder (`werkbank frames`)
+  hero/hero.html                   die Szene der beiden Apple-Kopfbilder, daneben
+  hero/<de-DE|en-US>/              header.png und search.png (`werkbank hero`)
   raw/<gerät>/<de|en>/             Rohaufnahmen vor dem Rahmen (gerät: iphone, ipad, android-phone,
                                    android-tablet, mac, …); Querformat als <de|en>-land
   graphics/                        Banner, OG-Bilder und andere Store-Grafiken
@@ -106,7 +109,9 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
 | `upload-play [aab] [track]` | AAB mit Versionshinweisen in eine Play-Spur (Dienstkonto) | `werkbank upload-play` |
 | `devicetest` | Integrationstests nacheinander auf allen angeschlossenen Geräten, Bericht in `build/devicetest/` | `werkbank devicetest` |
 | `shots` | Rohaufnahmen nach `store/raw/` | Projekt (Simulator über `werkbank sim`) |
-| `graphics` | aus `store/raw/` die fertigen Bilder in `store/<plattform>/…` | Projekt |
+| `graphics` | aus `store/raw/` die fertigen Bilder in `store/<plattform>/…` | `werkbank frames` und `hero`, oder das Projekt ([Bilder und Videos](#bilder-und-videos)) |
+| `record <simulator> <datei.mp4> [sekunden]` | filmt den Simulator, mit Standbild daneben | `werkbank record` |
+| `media [--add …]` | Medienliste für Streuwerk prüfen oder ergänzen | `werkbank media` |
 | `site` | Landingpage bauen und ausliefern | `werkbank site` (Abschnitt Landingpages) |
 
 - **Version:** Der Name (`x.y.z`) steht nur in `pubspec.yaml`, bei nativen Apps in `project.yml`
@@ -119,6 +124,15 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
   `WB_BUILD=<höhere Zahl>`; der nächste Build muss dann wieder darüber liegen. Braucht der Code
   die Version, liest er sie zur Laufzeit (`package_info_plus`) oder bekommt sie beim Bauen
   (`--dart-define`), nie als Konstante. Steht noch eine Nummer in der Datei, gilt sie weiter.
+- **Jede Auslieferung hat ihre eigene Version**, auch in TestFlight und in der Play-Testspur:
+  `werkbank bump patch` bei reinen Korrekturen, `werkbank bump minor`, sobald etwas Neues dabei
+  ist, `major` nur bei einem Bruch. Nach dem Hochladen merkt sich der Tag `delivered/<version>`
+  den Commit; ein Upload derselben Version von einem anderen Commit bricht ab
+  (`WB_SAME_VERSION=1` erzwingt ihn). Mehrere Plattformen vom selben Commit teilen die Version.
+- **Wer etwas gemeldet hat, erfährt die Version:** Commits nennen die Meldung (`feedback#12`,
+  Repo in `WB_FEEDBACK_REPO`). Beim Hochladen nach TestFlight schreibt werkbank dort
+  `/testflight <version>`, `werkbank live [version]` nach der Freigabe im Store `/store <version>`;
+  die App zeigt beides im Verlauf der Meldung.
 - **Flutter-Version:** Es gilt die, die der Workflow festhält (`flutter-version`). Liegt sie unter
   `~/flutter/<version>`, nehmen alle werkbank-Befehle sie von selbst; sonst sagt `verify`, wie man
   sie holt. Eine andere Version formatiert und prüft anders, und die CI scheitert an etwas, das
@@ -382,6 +396,30 @@ Repo, was im Store steht, auch wenn es dort von Hand eingetragen wurde. Kontaktd
 Kontaktdaten des
 Reviews sind persönlich: In einem öffentlichen Repo gehören sie nicht nach `store/`, dann bleibt
 `review_information/` weg und man pflegt sie in App Store Connect.
+
+### Bilder und Videos
+
+Ein Ablauf für Store, Webseite und Streuwerk. Aufgenommen wird, wenn sich eine gezeigte Ansicht
+geändert hat, nicht zu jedem Release:
+
+1. **Aufnehmen:** `tool/release.sh shots` legt Rohbilder nach `store/raw/`. Das Drehbuch ist ein
+   Integrationstest mit Demodaten: keine echten Namen, Orte oder Konten, Uhr auf 9:41. Bewegte
+   Szenen rechnet es selbst weiter, bis das Motiv im Bild ist, statt auf Zeit zu warten.
+2. **Rahmen:** `werkbank frames [gerät …]` setzt nach `store/frames.json` Überschrift und Gerät
+   darum. Die alten Bilder des Geräts verschwinden, die Reihenfolge der Datei ist die im Store.
+3. **Kopfbilder:** `werkbank hero` nimmt `store/hero/hero.html` in den beiden Apple-Größen auf
+   (3840 × 1646 und 3840 × 2560). `--guides` zeigt den Bereich, den Apple nie verdeckt.
+4. **Ansehen**, jedes Bild in beiden Sprachen: abgeschnittener Text, leere Ansichten, alte Begriffe.
+5. **Hochladen:** `werkbank asc --shots` füllt den Entwurf bei Apple, eingereicht wird nichts.
+   `werkbank upload-play --images` tut dasselbe bei Google. Prüft Google Änderungen an der App
+   automatisch, geht das nur mit `--send`, und die Bilder gehen damit sofort in die Prüfung.
+   Unveränderte Bilder lassen beide aus.
+6. **Webseite und Streuwerk** nehmen dieselben Dateien. `werkbank media` prüft
+   `streuwerk/media/media.yaml` (Dateien da, Größe richtig, Videos mit Standbild und Länge);
+   `werkbank media --add <datei> <id> <phone|tablet|desktop> "<Alternativtext>"` trägt eine ein.
+
+Videos: `werkbank record <simulator> <datei.mp4> [sekunden]` nimmt ohne Ton auf, höchstens
+1080 Punkte breit, und legt das Standbild daneben, das Streuwerk verlangt.
 
 ### Gerätetest
 

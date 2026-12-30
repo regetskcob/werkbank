@@ -6,6 +6,10 @@
 #                                      project's verify_extra (skipped with --quick)
 #   werkbank version [name|build]      version from pubspec.yaml or project.yml; the build
 #                                      number counts the commits (WB_BUILD=<n> overrides)
+#   werkbank bump patch|minor|major    raise the version; an upload refuses one that went
+#                                      out from another commit
+#   werkbank live [version]            this version is in the App Store: tells the reports
+#                                      its commits name (WB_FEEDBACK_REPO)
 #   werkbank android [-- <flutter args>]
 #                                      signed AAB, checked against the debug key,
 #                                      copied to build/release/
@@ -34,11 +38,25 @@
 #                                      from the merged pull requests; Play block to the clipboard
 #   werkbank upload-apple <xcarchive>  to App Store Connect with the API key, else the Xcode account
 #   werkbank upload-play [aab] [track] to a Play track with the release notes (service account)
+#   werkbank upload-play --images [--send]
+#                                      pictures under store/android/metadata/ into the Play
+#                                      listing, as a draft where Play allows it; --send sends
+#                                      them for review
 #   werkbank asc [build] [--group <name>]
 #                                      App Store Connect texts from store/ios/ (API key); with a
 #                                      build its "What to test", with --group its internal group
 #   werkbank asc --pull                the other way: file texts and screenshots of the version
 #                                      in preparation under store/ (existing files stay)
+#   werkbank asc --shots               the screenshots under store/ into the versions in
+#                                      preparation (replaces them, submits nothing)
+#   werkbank frames [device …]         store/raw/ → store/<platform>/screenshots/ with frame
+#                                      and headline, as store/frames.json says (needs Pillow)
+#   werkbank hero [--guides]           store/hero/hero.html → store/hero/<lang>/header.png and
+#                                      search.png; --guides shows the safe area in build/hero/
+#   werkbank record <simulator> <file.mp4> [seconds]
+#                                      film the simulator, with a still beside the file
+#   werkbank media [--add <file> <id> <device> <alt text>]
+#                                      streuwerk/media/media.yaml: check it, or add an entry
 #   werkbank devicetest [--device <id>] [test …]
 #                                      integration tests on every connected device in turn,
 #                                      report in build/devicetest/<time>/report.md
@@ -81,6 +99,8 @@ case "$cmd" in
   layout) wb_layout ;;
   verify) wb_verify "$@" ;;
   version) wb_version "${1:-}" ;;
+  bump) wb_bump "$@" ;;
+  live) wb_live "$@" ;;
   android) wb_android "$@" ;;
   ios) wb_ios "$@" ;;
   archive) wb_archive "$@" ;;
@@ -97,6 +117,10 @@ case "$cmd" in
   upload-apple) wb_upload_apple "$@" ;;
   upload-play) wb_upload_play "$@" ;;
   asc) wb_asc "$@" ;;
+  frames) wb_frames "$@" ;;
+  hero) wb_hero "$@" ;;
+  record) wb_record "$@" ;;
+  media) wb_media "$@" ;;
   devicetest) wb_devicetest "$@" ;;
   app-flow) wb_app_flow "$@" ;;
   release) wb_release "$@" ;;
@@ -107,5 +131,5 @@ case "$cmd" in
   reviewed) wb_stamp review ;;
   review-range) wb_review_range ;;
   doctor) wb_doctor ;;
-  *) sed -n '2,68p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,86p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

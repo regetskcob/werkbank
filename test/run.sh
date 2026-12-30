@@ -74,6 +74,19 @@ mkdir -p "$out"
 python3 -c 'import plistlib, sys; plistlib.dump({"ApplicationProperties": {"CFBundleVersion": sys.argv[2]}}, open(sys.argv[1], "wb"))' "$out/Info.plist" "${FAKE_BUILD:-$n}"
 FAKE
 chmod +x "$tmp/natbin/"*
+check "bump: patch and minor, native and pubspec" \
+  'cd "$nat" && "$wb" bump patch && [ "$("$wb" version name)" = 1.2.1 ] && "$wb" bump minor && [ "$("$wb" version name)" = 1.3.0 ] && git checkout -q project.yml && cd "$cnt" && "$wb" bump minor && [ "$("$wb" version name)" = 2.2.0 ]; r=$?; git -C "$cnt" checkout -q pubspec.yaml; [ $r = 0 ]'
+check "version guard: a delivered version only from its own commit" \
+  'cd "$cnt" && . "$(dirname "$wb")/../lib/common.sh" && wb_load_conf && git tag delivered/2.1.0 HEAD~1 && ! (wb_version_guard) && (WB_SAME_VERSION=1 wb_version_guard) && git tag -f delivered/2.1.0 HEAD && (wb_version_guard); r=$?; git tag -d delivered/2.1.0; [ $r = 0 ]'
+printf '#!/usr/bin/env bash\n[ "$2" = view ] || echo "$*" >>"%s/gh.log"\n' "$tmp" >"$tmp/natbin/gh"
+chmod +x "$tmp/natbin/gh"
+check "reports: the version goes to the reports a commit names" \
+  'cd "$nat" && git -c user.name=t -c user.email=t@e commit -q --allow-empty -m "Fix feedback#12, other/feedback#3, backfeedback#4 and #5" && . "$(dirname "$wb")/../lib/common.sh" && (PATH="$tmp/natbin:$PATH"; WB_FEEDBACK_REPO=o/feedback; wb_tell_reports testflight 1.3.0 HEAD "") && [ "$(cat "$tmp/gh.log")" = "issue comment 12 -R o/feedback --body /testflight 1.3.0" ]; r=$?; git reset -q --hard HEAD~1; [ $r = 0 ]'
+check "reports: told on TestFlight even when Play had the version first" \
+  'cd "$nat" && rm -f "$tmp/gh.log" && git -c user.name=t -c user.email=t@e commit -q --allow-empty -m "Fix feedback#7" && . "$(dirname "$wb")/../lib/common.sh" && v=$("$wb" version name) && git tag "delivered/$v" && (PATH="$tmp/natbin:$PATH"; WB_FEEDBACK_REPO=o/feedback; wb_mark_delivered testflight) && grep -q "comment 7 .*testflight $v" "$tmp/gh.log"; r=$?; git tag -d "delivered/$v"; git reset -q --hard HEAD~1; [ $r = 0 ]'
+mkdir -p "$tmp/media/streuwerk/media" && printf 'media:\n  - id: a\n    path: gone.png\n    kind: screenshot\n' >"$tmp/media/streuwerk/media/media.yaml"
+check "media: a picture that is gone fails" \
+  '! (cd "$tmp/media" && python3 "$(dirname "$wb")/../lib/product_media.py")'
 check "archive: native app with the counted build number" \
   'cd "$nat" && env -u ASC_KEY_ID PATH="$tmp/natbin:$PATH" "$wb" archive Nat ios && [ -d build/release/Nat-ios-1.2+1.xcarchive ]; r=$?; rm -rf build Nat.xcodeproj; [ $r = 0 ]'
 check "archive: another number in the archive fails" \
@@ -177,6 +190,9 @@ printf '<de-DE>\nNeu.\n</de-DE>\n' >"$repo/store/android/play-notes-45.txt"
 echo aab >"$tmp/a.aab"
 check "play upload (dry run) reads package, track and notes" \
   'python3 "$(dirname "$wb")/../lib/play_upload.py" --key none --package de.demo.app --aab "$tmp/a.aab" --track alpha --status draft --notes store/android/play-notes-45.txt --dry-run | grep -q "de.demo.app, track alpha (draft), notes: de-DE"'
+mkdir -p "$tmp/play/de-DE/images/phoneScreenshots" && touch "$tmp/play/de-DE/images/icon.png" "$tmp/play/de-DE/images/phoneScreenshots/"{01,02}.png
+check "play upload lists the pictures of the listing" \
+  'python3 "$(dirname "$wb")/../lib/play_upload.py" --key none --package de.demo.app --images "$tmp/play" --dry-run | grep -q "de-DE phoneScreenshots: 2"'
 check "play upload refuses an odd package name" \
   '! python3 "$(dirname "$wb")/../lib/play_upload.py" --key none --package "x;rm" --aab "$tmp/a.aab" --dry-run'
 expect_fail "upload-play without WB_PLAY_PACKAGE" upload-play "$tmp/a.aab"
