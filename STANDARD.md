@@ -413,7 +413,9 @@ geändert hat, nicht zu jedem Release:
    Kopfbilds auf. Kopfbild, Suchbild und Store-Bilder gehören so zusammen; das gilt für alle Apps.
    Die Seite bindet `lib/strip.js` ein (Maße, Nummer, Sprache, fester Zufall), `.back` liegt hinter
    dem Gerät, `.front` davor. Wer selbst rahmt, nimmt `Strip` aus `lib/store_strip.py`. Dieselbe
-   Szene trägt mit `"feature"` in `frames.json` auch das Banner für Google Play.
+   Szene trägt mit `"feature"` in `frames.json` auch das Banner für Google Play. Dabei entsteht
+   auch die Linkvorschau der Produktseite, `store/graphics/link-<lang>.jpg` (1200 × 630), mit Namen
+   und Zeile der App. Die Seite bindet sie als `og:image` ein.
 3. **Kopfbilder:** `werkbank hero` nimmt `store/hero/hero.html` in den beiden Apple-Größen auf
    (3840 × 1646 und 3840 × 2560). `--guides` zeigt den Bereich, den Apple nie verdeckt.
 4. **Ansehen**, jedes Bild in beiden Sprachen: abgeschnittener Text, leere Ansichten, alte Begriffe.
