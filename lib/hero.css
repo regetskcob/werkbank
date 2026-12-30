@@ -1,0 +1,19 @@
+/* Device frames for store/hero/hero.html. A device is
+   <div class="device phone"><img src="…"></div>; its width sets the size. */
+html, body { margin: 0; height: 100%; overflow: hidden; }
+.stage { position: absolute; inset: 0 0 auto; width: 1920px; height: 823px; overflow: hidden; }
+[data-surface="search"] .stage { height: 1280px; }
+.device { position: absolute; box-sizing: border-box; background: #0b0c0e;
+  box-shadow: inset 0 0 0 2px #5b5f66, inset 0 0 0 4px #17181b, 0 50px 90px -20px rgb(0 0 0 / .55), 0 12px 30px rgb(0 0 0 / .3); }
+.device img { display: block; width: 100%; height: auto; }
+.phone { width: 380px; padding: 13px; border-radius: 66px; }
+.phone img { border-radius: 53px; }
+.phone::before, .phone::after { content: ""; position: absolute; width: 4px; border-radius: 3px; background: #3a3d43; }
+.phone::before { right: -4px; top: 24%; height: 13%; }
+.phone::after { left: -4px; top: 20%; height: 8%; box-shadow: 0 78px #3a3d43; }
+.tablet { width: 900px; padding: 22px; border-radius: 48px; }
+.tablet img { border-radius: 27px; }
+.laptop { width: 1100px; padding: 20px 20px 24px; border-radius: 28px 28px 6px 6px; }
+.laptop img { border-radius: 10px; }
+.laptop::after { content: ""; position: absolute; left: -7%; right: -7%; bottom: -24px; height: 26px;
+  border-radius: 4px 4px 22px 22px; background: linear-gradient(#d5d8dc, #8c9096); }

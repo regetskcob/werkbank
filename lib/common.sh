@@ -382,6 +382,90 @@ wb_version() {
   if [ "${1:-}" = build ]; then echo "${v##*+}"; else echo "$v"; fi
 }
 
+# Raises the version: patch for fixes, minor for something new, major for a
+# break. Only the name; the build number counts the commits.
+wb_bump() {
+  local level=${1:-} old new a b c file
+  old=$(wb_version name) || exit 1
+  IFS=. read -r a b c <<<"$old"
+  b=${b:-0} c=${c:-0}
+  case "$level" in
+    patch) new="$a.$b.$((c + 1))" ;;
+    minor) new="$a.$((b + 1)).0" ;;
+    major) new="$((a + 1)).0.0" ;;
+    *) die "werkbank bump patch|minor|major (patch: only fixes, minor: something new)" ;;
+  esac
+  if wb_is_native; then
+    file=project.yml
+    # Every target that carries the same version, so app, watch and widget stay equal.
+    sed -i.bak -E "s/^( *MARKETING_VERSION: *\"?)${old//./\\.}(\"?([[:space:]].*)?)$/\\1$new\\2/" "$file"
+  else
+    file=pubspec.yaml
+    sed -i.bak -E "s/^(version: *)${old//./\\.}/\\1$new/" "$file"
+  fi
+  rm -f "$file.bak"
+  [ "$(wb_version name)" = "$new" ] || die "could not write $new to $file"
+  say "$file: $old → $new"
+}
+
+# A version goes out once: an upload from a later commit needs a new number,
+# or testers and store cannot tell the builds apart. The tag delivered/<version>
+# remembers the commit; other platforms from the same commit are fine.
+wb_version_guard() {
+  local v sha
+  [ "${WB_SAME_VERSION:-}" = 1 ] && return 0
+  v=$(wb_version name) || exit 1
+  git fetch -q origin "refs/tags/delivered/$v:refs/tags/delivered/$v" 2>/dev/null || true
+  sha=$(git rev-parse -q --verify "refs/tags/delivered/$v^{commit}" || true)
+  if [ -n "$sha" ] && [ "$sha" != "$(git rev-parse HEAD)" ]; then
+    die "$v went out already (${sha:0:7}): werkbank bump patch|minor, changelog, commit – or WB_SAME_VERSION=1"
+  fi
+}
+
+wb_mark_delivered() {
+  local v before
+  v=$(wb_version name) || return 0
+  # Before the tag: Play may have had this version first, the testers of TestFlight still wait for word.
+  if [ "${1:-}" = testflight ]; then
+    before=$(git describe --tags --abbrev=0 --match 'delivered/*' --exclude "delivered/$v" HEAD 2>/dev/null || true)
+    wb_tell_reports testflight "$v" HEAD "$before"
+  fi
+  git rev-parse -q --verify "refs/tags/delivered/$v" >/dev/null && return 0
+  # The upload is through by now, so a tag that fails is no reason to stop.
+  if ! { git tag "delivered/$v" && git push -q --no-verify origin "refs/tags/delivered/$v"; } 2>/dev/null; then
+    warn "tag delivered/$v not pushed – git push origin delivered/$v"
+  fi
+}
+
+# Tells everybody who reported something which version contains the change. The
+# commits name the report as <repository>#<number>, for example feedback#12;
+# WB_FEEDBACK_REPO (owner/name) is the repository that collects the reports and
+# turns the comments /testflight and /store into a line in the app.
+# $1: testflight or store, $2: version, $3: newest commit, $4: where the last such version ended.
+wb_tell_reports() {
+  local where=$1 version=$2 end=$3 since=$4 repo=${WB_FEEDBACK_REPO:-} n
+  [ -n "$repo" ] || return 0
+  for n in $(git log --format=%B "${since:+$since..}$end" | grep -oE "(^|[^[:alnum:]_/-])${repo##*/}#[0-9]+" | grep -oE '[0-9]+$' | sort -un); do
+    if gh issue view "$n" -R "$repo" --json comments -q '.comments[].body' 2>/dev/null | grep -qE "^/$where $version( |$)"; then continue; fi
+    if gh issue comment "$n" -R "$repo" --body "/$where $version" >/dev/null 2>&1; then
+      say "Report $repo#$n: in $where $version"
+    else
+      warn "report $repo#$n not told – comment there: /$where $version"
+    fi
+  done
+}
+
+# werkbank live [version]: this version can now be had in the App Store.
+wb_live() {
+  local v=${1:-} since
+  v=${v:-$(wb_version name)}
+  git rev-parse -q --verify "refs/tags/delivered/$v" >/dev/null || die "delivered/$v is no tag – which version is in the store?"
+  since=$(git describe --tags --abbrev=0 --match 'live/*' "delivered/$v" 2>/dev/null || true)
+  wb_tell_reports store "$v" "delivered/$v" "$since"
+  git rev-parse -q --verify "refs/tags/live/$v" >/dev/null || git tag "live/$v" "delivered/$v"
+  git push -q --no-verify origin "refs/tags/live/$v" 2>/dev/null || warn "tag live/$v not pushed – git push origin live/$v"
+}
+
 wb_native_build() { sed -n 's/^ *CURRENT_PROJECT_VERSION: *"\{0,1\}\([0-9]*\).*/\1/p' project.yml | head -1; }
 
 # Whether the build number comes from the commits: pubspec.yaml has a version
@@ -532,6 +616,7 @@ wb_archive() {
   esac
   case "${3:-}" in "") ;; --upload) upload=true ;; *) die "werkbank archive <scheme> <platform> [--upload]" ;; esac
   [ -z "$(git status --porcelain)" ] || die "uncommitted changes – the build number would name a commit that is not what gets built"
+  if $upload; then wb_version_guard; fi
   if $upload; then (WB_NO_CLIPBOARD=1 wb_store_notes >/dev/null) || die "release texts incomplete (werkbank notes)"; fi
   local number version project archive auth=() key built plist
   number=$(wb_version build) || exit 1
@@ -556,6 +641,7 @@ wb_archive() {
   say "Archive: $archive"
   if $upload; then
     wb_upload_apple "$archive"
+    wb_mark_delivered testflight
     wb_testflight_release "$platform"
   fi
 }
@@ -632,7 +718,7 @@ wb_ios() {
   local upload=false
   if [ "${1:-}" = --upload ]; then upload=true; shift; fi
   [ "${1:-}" = -- ] && shift
-  if $upload; then wb_asc_key >/dev/null; fi
+  if $upload; then wb_asc_key >/dev/null; wb_version_guard; fi
   local args=()
   if wb_has_hook ios_args; then
     # shellcheck disable=SC2207
@@ -682,6 +768,7 @@ wb_ios() {
   if $upload; then
     say "Uploading to App Store Connect"
     wb_altool_upload "$out" ios
+    wb_mark_delivered testflight
     wb_testflight_release ios
   else
     say "Not uploaded – werkbank ios --upload, Transporter, or Xcode (build/ios/archive/Runner.xcarchive → Distribute App)"
@@ -912,7 +999,16 @@ PLIST
 # Needs a service account with access to the app (Play Console → Users and
 # permissions), its JSON key at WB_PLAY_KEY, and WB_PLAY_PACKAGE.
 wb_upload_play() {
+  if [ "${1:-}" = --images ]; then
+    [ -n "$WB_PLAY_PACKAGE" ] || die "WB_PLAY_PACKAGE missing in tool/werkbank.conf (e.g. de.example.app)"
+    [ -f "$WB_PLAY_KEY" ] || [ -n "${WB_DRY_RUN:-}" ] || die "Play service account key $WB_PLAY_KEY missing (STANDARD.md, Schlüssel)"
+    say "Pictures under store/android/metadata into the Play listing (draft)"
+    python3 "$WB_LIB/play_upload.py" --key "$WB_PLAY_KEY" --package "$WB_PLAY_PACKAGE" \
+      --images store/android/metadata ${2:+"$2"} ${WB_DRY_RUN:+--dry-run}
+    return
+  fi
   local aab=${1:-$(wb_release_path aab)} track=${2:-$WB_PLAY_TRACK}
+  wb_version_guard
   [ -n "$WB_PLAY_PACKAGE" ] || die "WB_PLAY_PACKAGE missing in tool/werkbank.conf (e.g. de.example.app)"
   [ -f "$WB_PLAY_KEY" ] || die "Play service account key $WB_PLAY_KEY missing (STANDARD.md, Schlüssel)"
   [ -f "$aab" ] || die "$aab missing – werkbank android first"
@@ -925,6 +1021,7 @@ wb_upload_play() {
   say "Uploading $(basename "$aab") to Play ($track)"
   python3 "$WB_LIB/play_upload.py" --key "$WB_PLAY_KEY" --package "$WB_PLAY_PACKAGE" --aab "$aab" \
     --track "$track" --status "$WB_PLAY_STATUS" --notes "$notes" --langs "$WB_STORE_LANGS" ${WB_DRY_RUN:+--dry-run}
+  [ -n "${WB_DRY_RUN:-}" ] || wb_mark_delivered
 }
 
 # After an upload for platform $1 (ios, macos, tvos, visionos): waits until Apple
@@ -960,6 +1057,7 @@ wb_asc() {
       --platform) args+=(--platform "${2:?ios|macos|tvos|visionos}"); shift 2 ;;
       --wait) args+=(--wait "${2:?minutes}"); shift 2 ;;
       --pull) args+=(--pull); shift ;;
+      --shots) args+=(--shots); shift ;;
       *) args+=(--build "$1"); shift ;;
     esac
   done
@@ -968,6 +1066,66 @@ wb_asc() {
   ASC_KEY_PATH=$(wb_asc_key) python3 "$WB_LIB/asc.py" --bundle "$WB_ASC_BUNDLE" --store store/ios \
     --langs "$WB_STORE_LANGS" ${args[@]+"${args[@]}"} ${WB_DRY_RUN:+--dry-run}
 }
+
+# Frames and headlines for the store pictures. Pillow is not part of the
+# system Python, so it lives in a cache of its own.
+# Python with Pillow, set up once outside the projects; prints its path.
+wb_pillow() {
+  local env="${WB_FRAMES_VENV:-$HOME/.cache/werkbank/pillow}"
+  if [ ! -x "$env/bin/python3" ]; then
+    say "Pillow in $env" >&2
+    python3 -m venv "$env"
+    "$env/bin/python3" -m pip install --quiet --disable-pip-version-check pillow >&2 || {
+      rm -rf "$env"
+      die "Pillow could not be installed"
+    }
+  fi
+  echo "$env/bin/python3"
+}
+
+wb_frames() {
+  [ -f store/frames.json ] || die "store/frames.json missing (STANDARD.md, store/)"
+  local python
+  python=$(wb_pillow) || exit 1
+  "$python" "$WB_LIB/store_frames.py" "$@"
+}
+
+wb_hero() {
+  [ -f store/hero/hero.html ] || die "store/hero/hero.html missing (STANDARD.md, store/)"
+  local python
+  python=$(wb_pillow) || exit 1
+  # shellcheck disable=SC2086 # one word per language
+  "$python" "$WB_LIB/store_hero.py" $WB_STORE_LANGS "$@"
+}
+
+# Films a running simulator into $2 (mp4, no sound) until Return or for $3 seconds, scaled
+# to at most 1080 points in width, with a still beside it (same name, .png). The status bar shows
+# 9:41 and full bars meanwhile.
+wb_record() {
+  local sim=${1:?simulator UDID} out=${2:?file.mp4} seconds=${3:-} raw pid began
+  command -v ffmpeg >/dev/null || die "ffmpeg missing (brew install ffmpeg)"
+  case "$out" in *.mp4) ;; *) die "$out must end in .mp4" ;; esac
+  mkdir -p "$(dirname "$out")"
+  raw=$(mktemp -d)/raw.mov
+  xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+  xcrun simctl io "$sim" recordVideo --codec h264 --force "$raw" &
+  pid=$!
+  began=$SECONDS
+  if [ -n "$seconds" ]; then sleep "$seconds"; else read -r -p "Recording – Return stops it " _; seconds=$((SECONDS - began + 1)); fi
+  # recordVideo only finishes the file on SIGINT.
+  kill -INT "$pid"
+  wait "$pid" || true
+  xcrun simctl status_bar "$sim" clear || true
+  [ -s "$raw" ] || die "nothing recorded – is the simulator booted?"
+  # The simulator writes a frame only when the picture changes: hold the last one to the end.
+  ffmpeg -v error -y -i "$raw" -an -vf "scale='min(1080,iw)':-2,fps=30,tpad=stop_mode=clone:stop_duration=$seconds" -t "$seconds" -c:v libx264 -crf 20 -pix_fmt yuv420p \
+    -movflags +faststart "$out"
+  ffmpeg -v error -y -i "$out" -frames:v 1 "${out%.mp4}.png"
+  rm -rf "$(dirname "$raw")"
+  say "$out and its still; for Streuwerk: werkbank media --add $out <id> phone \"<alt text>\""
+}
+
+wb_media() { python3 "$WB_LIB/product_media.py" "$@"; }
 
 # ---------------------------------------------------------------------------
 # Landing pages (Hugo with the Horizont module, STANDARD.md "Landingpages")

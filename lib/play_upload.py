@@ -11,10 +11,19 @@ needed. Called by `werkbank upload-play`.
 
 The notes file holds one block per language, as the Play Console takes them:
 <de-DE>…</de-DE> <en-US>…</en-US>, each at most 500 characters.
+
+    play_upload.py --key … --package <id> --images store/android/metadata
+
+puts the pictures under <lang>/images/ into the store listing instead: icon.png,
+featureGraphic.png and the folders phoneScreenshots, sevenInchScreenshots … The change
+waits in the Play Console (Publishing overview) until someone sends it for review there.
+Play refuses that for many apps ("changes are sent for review automatically"): then nothing
+is saved, and --send is the only way – it sends the pictures for review.
 """
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import re
@@ -86,16 +95,74 @@ def call(method, url, tok, body=None, data=None, ctype="application/json"):
         req.add_header("Content-Type", ctype)
     try:
         with urllib.request.urlopen(req, timeout=600) as r:
-            return json.load(r)
+            return json.loads(r.read() or b"{}")
     except urllib.error.HTTPError as e:
         raise SystemExit(f"error: Play {method} {url.split('/applications/')[-1]}: {e.code} {e.read().decode()[:400]}")
+
+
+PICTURES = ("icon", "featureGraphic", "tvBanner")
+FOLDERS = ("phoneScreenshots", "sevenInchScreenshots", "tenInchScreenshots", "tvScreenshots", "wearScreenshots")
+
+
+def listing_images(root):
+    """(language, image type, files in store order) for everything under root."""
+    for lang in sorted(os.listdir(root)):
+        folder = os.path.join(root, lang, "images")
+        if not re.fullmatch(r"[a-z]{2,3}(-[A-Z]{2})?", lang) or not os.path.isdir(folder):
+            continue
+        for kind in PICTURES:
+            file = os.path.join(folder, f"{kind}.png")
+            if os.path.isfile(file):
+                yield lang, kind, [file]
+        for kind in FOLDERS:
+            sub = os.path.join(folder, kind)
+            files = sorted(f for f in os.listdir(sub) if re.search(r"\.(png|jpe?g)$", f)) if os.path.isdir(sub) else []
+            if len(files) > 8:
+                raise SystemExit(f"error: {sub} has {len(files)} pictures, Play takes 8")
+            if files:
+                yield lang, kind, [os.path.join(sub, f) for f in files]
+
+
+def push_images(a):
+    wanted = list(listing_images(a.images))
+    if not wanted:
+        raise SystemExit(f"error: no pictures under {a.images}/<lang>/images/")
+    if a.dry_run:
+        for lang, kind, files in wanted:
+            print(f"would set {a.package} {lang} {kind}: {len(files)}")
+        return
+    tok = token(json.load(open(a.key, encoding="utf-8")))
+    edit = call("POST", f"{API}/{a.package}/edits", tok, body={})["id"]
+    changed = False
+    for lang, kind, files in wanted:
+        path = f"{a.package}/edits/{edit}/listings/{lang}/{kind}"
+        data = [open(f, "rb").read() for f in files]
+        live = [i["sha256"] for i in call("GET", f"{API}/{path}", tok).get("images", [])]
+        if live == [hashlib.sha256(d).hexdigest() for d in data]:
+            print(f"  {lang} {kind}: unchanged")
+            continue
+        if live:
+            call("DELETE", f"{API}/{path}", tok)
+        for d in data:
+            call("POST", f"{UPLOAD}/{path}?uploadType=media", tok, data=d,
+                 ctype="image/png" if d[:4] == b"\x89PNG" else "image/jpeg")
+        print(f"  {lang} {kind}: {len(live)} replaced by {len(data)}")
+        changed = True
+    if changed:
+        # Without the flag Play sends the change for review at once. Many apps refuse the
+        # flag; then nothing is committed and the listing stays as it was, until --send.
+        query = "" if a.send else "?changesNotSentForReview=true"
+        call("POST", f"{API}/{a.package}/edits/{edit}:commit{query}", tok, body={})
+        print("sent for review" if a.send else "saved, not sent for review: Play Console → Publishing overview")
 
 
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--key", required=True)
     p.add_argument("--package", required=True)
-    p.add_argument("--aab", required=True)
+    p.add_argument("--aab")
+    p.add_argument("--images", help="folder with <lang>/images/ for the store listing")
+    p.add_argument("--send", action="store_true", help="with --images: send the change for review at once")
     p.add_argument("--track", default="internal")
     p.add_argument("--status", default="completed", choices=["completed", "draft"])
     p.add_argument("--notes")
@@ -104,6 +171,10 @@ def main():
     a = p.parse_args()
     if not re.fullmatch(r"[a-zA-Z][\w.]+", a.package):
         raise SystemExit(f"error: bad package name {a.package}")
+    if a.images:
+        return push_images(a)
+    if not a.aab:
+        raise SystemExit("error: --aab or --images missing")
     notes = parse_notes(open(a.notes, encoding="utf-8").read(), a.langs.split()) if a.notes else {}
     if not os.path.isfile(a.aab):
         raise SystemExit(f"error: {a.aab} missing")
