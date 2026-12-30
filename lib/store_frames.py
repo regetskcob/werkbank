@@ -30,7 +30,8 @@ them. "size" gives other result sizes per device: {"android-tablet":
 [[1200, 1920], [1600, 2560]]}, one per folder; "width" the share of a device;
 "folder" another raw folder: {"ipad": "{lang}-land"}; "trim" cuts pixels off all
 edges of the raw picture. "feature": {"de": ["Name", "What it does"]} draws the
-Google Play banner from the same scene (device=feature).
+Google Play banner from the same scene (device=feature) and store/graphics/link-<lang>.jpg,
+the 1200 x 630 picture for og:image of the product's page.
 """
 
 import glob
@@ -184,19 +185,31 @@ def horizont_font(name):
     return Path(found[-1])
 
 
-def banner(strip, lang, name, line, fonts, conf, store):
-    """The 1024 × 500 picture above the listing in Google Play."""
-    size = (1024, 500)
+def banner(strip, lang, name, line, fonts, conf, size):
+    """Name and line above the scene: the picture above the listing in Google
+    Play, and the one messengers show for a link to the product's page."""
+    w, h = size
+    k = h / 500
     canvas, front = strip.layers("feature", lang, size, 1)[0]
     canvas.paste(front, (0, 0), front)
     draw = ImageDraw.Draw(canvas)
-    big = fitting(fonts[0], name, 84, 860)
-    draw.text((512, 48), name, font=big, fill=conf["headline"], anchor="ma")
-    draw.text((512, 62 + big.size * 1.12), line, font=fitting(fonts[1], line, 34, 860), fill=conf["line"], anchor="ma")
-    out = store / "android" / "metadata" / LANGS[lang] / "images" / "featureGraphic.png"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    canvas.save(out, optimize=True)
-    print(out)
+    big = fitting(fonts[0], name, round(84 * k), round(w * 0.84))
+    draw.text((w / 2, 48 * k), name, font=big, fill=conf["headline"], anchor="ma")
+    small = fitting(fonts[1], line, round(34 * k), round(w * 0.84))
+    draw.text((w / 2, 62 * k + big.size * 1.12), line, font=small, fill=conf["line"], anchor="ma")
+    return canvas
+
+
+def banners(strip, fonts, conf, store):
+    play = (store / "android").is_dir()
+    for lang, text in conf["feature"].items():
+        pictures = [(store / "graphics" / f"link-{lang}.jpg", (1200, 630))]
+        if play:
+            pictures.append((store / "android" / "metadata" / LANGS[lang] / "images" / "featureGraphic.png", (1024, 500)))
+        for out, size in pictures:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            banner(strip, lang, *text, fonts, conf, size).save(out, optimize=True, quality=88)
+            print(out)
 
 
 def main():
@@ -209,8 +222,7 @@ def main():
     page = store / "hero" / "strip.html"
     strip = Strip(page) if page.is_file() else None
     if strip and "feature" in conf and not sys.argv[1:]:
-        for lang, text in conf["feature"].items():
-            banner(strip, lang, *text, fonts, conf, store)
+        banners(strip, fonts, conf, store)
     for kind in sys.argv[1:] or conf["devices"]:
         if kind not in TARGETS or kind not in conf["devices"]:
             raise SystemExit(f"error: store/frames.json has no pictures for {kind}")
