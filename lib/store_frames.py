@@ -7,8 +7,8 @@ What to show stands in store/frames.json:
     {
       "background": ["#1F6B3A", "#123F22"],      top and bottom colour
       "headline": "#FFFFFF", "line": "#DDEFE2",
-      "fonts": {"headline": "<path>", "line": "<path>"},   optional, relative to the
-                                                 project; default Mona Sans from Horizont
+      "fonts": {"headline": "<path>", "line": "<path>"},   optional: a file of
+                                                 Horizont or a path in the project; default Mona Sans
       "devices": {
         "iphone": [
           {"raw": "01_tour.png", "name": "tour",
@@ -23,6 +23,14 @@ result is as large as the screenshot, upright or sideways. Devices are iphone,
 ipad, mac, tv, android-phone and android-tablet. An entry may carry colours of
 its own. The old pictures of a device are removed first, so the order in the
 file is the order in the store.
+
+With store/hero/strip.html the pictures stand in one scene instead of on a
+colour (lib/store_strip.py): it runs behind the devices and partly in front of
+them. "size" gives other result sizes per device: {"android-tablet":
+[[1200, 1920], [1600, 2560]]}, one per folder; "width" the share of a device;
+"folder" another raw folder: {"ipad": "{lang}-land"}; "trim" cuts pixels off all
+edges of the raw picture. "feature": {"de": ["Name", "What it does"]} draws the
+Google Play banner from the same scene (device=feature).
 """
 
 import glob
@@ -32,6 +40,8 @@ import sys
 from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
+
+from store_strip import Strip
 
 LANGS = {"de": "de-DE", "en": "en-US"}
 # Device → where its pictures go and how the files start.
@@ -119,30 +129,50 @@ def gradient(size, top, bottom):
     return Image.composite(Image.new("RGB", size, bottom), Image.new("RGB", size, top), mask)
 
 
-def compose(shot, kind, canvas, headline, line, fonts, ink, soft):
-    """Headline, line and device on [canvas]; the device runs out at the bottom."""
-    w, h = canvas.size
+def words(size, headline, line, fonts):
+    """The lines of text as (text, font, y) and where the device may start."""
+    w, h = size
     upright = h > w
-    draw = ImageDraw.Draw(canvas)
     big = ImageFont.truetype(str(fonts[0]), round(w * (0.095 if upright else 0.046)))
     lines = balanced(headline, big, w * 0.88)
     big = fitting(fonts[0], max(lines, key=big.getlength), big.size, w * 0.9)
     small = fitting(fonts[1], line, round(w * (0.043 if upright else 0.021)), w * 0.9)
-    y = round(h * 0.045)
+    y, out = round(h * 0.045), []
     for text in lines:
-        draw.text((w / 2, y), text, font=big, fill=ink, anchor="ma")
+        out.append((text, big, y))
         y += round(big.size * 1.12)
     y += round(big.size * 0.2)
-    draw.text((w / 2, y), line, font=small, fill=soft, anchor="ma")
-    y += round(small.size * 2.2)
-    width = round(w * (0.84 if upright else {"mac": 0.76, "tv": 0.74}.get(kind, 0.78)))
-    body = device(shot, kind, width)
+    out.append((line, small, y))
+    return out, y + round(small.size * 2.2)
+
+
+def compose(shot, kind, canvas, text, top, ink, soft, share, front=None):
+    """Text and device on [canvas]; a device that is too tall runs out at the bottom."""
+    w, h = canvas.size
+    draw = ImageDraw.Draw(canvas)
+    for i, (words_, font, y) in enumerate(text):
+        draw.text((w / 2, y), words_, font=font, fill=soft if i == len(text) - 1 else ink, anchor="ma")
+    body = device(shot, kind, round(w * share))
     x = (w - body.width) // 2
+    if front:  # a small device does not hang below the text but stands in the scene
+        top += max(0, round(h * 0.93) - top - body.height) // 2
     shadow = Image.new("L", canvas.size, 0)
-    shadow.paste(body.getchannel("A").point(lambda a: a * 90 // 255), (x, y + round(h * 0.008)))
+    shadow.paste(body.getchannel("A").point(lambda a: a * 90 // 255), (x, top + round(h * 0.008)))
     canvas.paste((0, 0, 0), (0, 0), shadow.filter(ImageFilter.GaussianBlur(round(w * 0.014))))
-    canvas.paste(body, (x, y), body)
+    canvas.paste(body, (x, top), body)
+    if front:
+        canvas.paste(front, (0, 0), front)
     return canvas
+
+
+def share_of(conf, kind, size, scene):
+    """How wide the device is; in a scene there is room around it."""
+    if kind in conf.get("width", {}):
+        return conf["width"][kind]
+    if size[1] > size[0]:
+        # In a scene the whole device is in the picture, whatever its height.
+        return {"iphone": 0.70, "android-phone": 0.56}.get(kind, 0.64) if scene else 0.84
+    return (0.66 if scene else 0.78) if kind in ("ipad", "android-tablet") else 0.64 if scene else 0.76 if kind == "mac" else 0.74
 
 
 def horizont_font(name):
@@ -154,36 +184,68 @@ def horizont_font(name):
     return Path(found[-1])
 
 
+def banner(strip, lang, name, line, fonts, conf, store):
+    """The 1024 × 500 picture above the listing in Google Play."""
+    size = (1024, 500)
+    canvas, front = strip.layers("feature", lang, size, 1)[0]
+    canvas.paste(front, (0, 0), front)
+    draw = ImageDraw.Draw(canvas)
+    big = fitting(fonts[0], name, 84, 860)
+    draw.text((512, 48), name, font=big, fill=conf["headline"], anchor="ma")
+    draw.text((512, 62 + big.size * 1.12), line, font=fitting(fonts[1], line, 34, 860), fill=conf["line"], anchor="ma")
+    out = store / "android" / "metadata" / LANGS[lang] / "images" / "featureGraphic.png"
+    out.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out, optimize=True)
+    print(out)
+
+
 def main():
     store = Path("store")
     conf = json.loads((store / "frames.json").read_text(encoding="utf-8"))
     named = conf.get("fonts", {})
-    fonts = [Path(named["headline"]) if "headline" in named else horizont_font("MonaSans-SemiBold.ttf"),
-             Path(named["line"]) if "line" in named else horizont_font("MonaSans-Medium.ttf")]
+    # A bare file name is a font of Horizont, anything else a path in the project.
+    fonts = [Path(name) if "/" in name else horizont_font(name) for name in
+             (named.get("headline", "MonaSans-SemiBold.ttf"), named.get("line", "MonaSans-Medium.ttf"))]
+    page = store / "hero" / "strip.html"
+    strip = Strip(page) if page.is_file() else None
+    if strip and "feature" in conf and not sys.argv[1:]:
+        for lang, text in conf["feature"].items():
+            banner(strip, lang, *text, fonts, conf, store)
     for kind in sys.argv[1:] or conf["devices"]:
         if kind not in TARGETS or kind not in conf["devices"]:
             raise SystemExit(f"error: store/frames.json has no pictures for {kind}")
         entries = conf["devices"][kind]
+        sizes = conf.get("size", {}).get(kind)
         for lang in (x for x in LANGS if x in entries[0]):
-            # Everything is drawn before the first old picture goes.
-            done = []
-            for i, entry in enumerate(entries, 1):
-                raw = store / "raw" / kind / lang / entry["raw"]
+            shots = []
+            for entry in entries:
+                raw = store / "raw" / kind / conf.get("folder", {}).get(kind, "{lang}").format(lang=lang) / entry["raw"]
                 if not raw.is_file():
                     raise SystemExit(f"error: {raw} missing")
-                shot = Image.open(raw).convert("RGB")
-                top, bottom = entry.get("background", conf["background"])
-                done.append((f"{i:02d}_{entry['name']}.png", compose(
-                    shot, kind, gradient(shot.size, top, bottom), *entry[lang], fonts,
-                    entry.get("headline", conf["headline"]), entry.get("line", conf["line"]))))
-            for folder, prefix in TARGETS[kind]:
+                shot, trim = Image.open(raw).convert("RGB"), conf.get("trim", 0)
+                shots.append(shot.crop((trim, trim, shot.width - trim, shot.height - trim)))
+            drawn = {}
+            for n, (folder, prefix) in enumerate(TARGETS[kind]):
+                size = tuple(sizes[n]) if sizes else shots[0].size
+                # Everything is drawn before the first old picture goes.
+                if size not in drawn:
+                    scene = strip.layers(kind, lang, size, len(entries)) if strip else None
+                    text = [words(size, *entry[lang], fonts) for entry in entries]
+                    drawn[size] = []
+                    for i, entry in enumerate(entries):
+                        back, front = scene[i] if scene else (gradient(size, *entry.get("background", conf["background"])), None)
+                        # In a scene all devices stand at the same height.
+                        top = max(t for _, t in text) if scene else text[i][1]
+                        drawn[size].append((f"{i + 1:02d}_{entry['name']}.png", compose(
+                            shots[i], kind, back, text[i][0], top, entry.get("headline", conf["headline"]),
+                            entry.get("line", conf["line"]), share_of(conf, kind, size, scene), front)))
                 target = store / folder.format(loc=LANGS[lang])
                 target.mkdir(parents=True, exist_ok=True)
                 for old in target.glob(f"{prefix}*.png"):
                     old.unlink()
-                for name, picture in done:
+                for name, picture in drawn[size]:
                     picture.save(target / f"{prefix}{name}", optimize=True)
-                print(f"{target}/{prefix}* ({len(done)})")
+                print(f"{target}/{prefix}* ({len(drawn[size])})")
 
 
 if __name__ == "__main__":

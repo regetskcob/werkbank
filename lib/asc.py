@@ -364,10 +364,14 @@ def push_heroes(asc, app, root, langs):
     """store/hero/<lang>/header.png and search.png: the wide picture on the product
     page and the one in the search results, for every version in preparation."""
     found = {(lang, k): os.path.join(root, "hero", lang, k + ".png") for lang in langs for k in HEROES}
+    # A platform may bring its own pictures: store/hero/macos/<lang>/header.png
+    own = {(p, lang, k): os.path.join(root, "hero", p.lower().replace("_", ""), lang, k + ".png")
+           for p in ("MAC_OS", "TV_OS", "VISION_OS") for lang in langs for k in HEROES}
     found = {k: v for k, v in found.items() if os.path.isfile(v)}
+    own = {k: v for k, v in own.items() if os.path.isfile(v)}
     if not found:
         return
-    for (_, surface), path in found.items():
+    for (*_, surface), path in [*found.items(), *own.items()]:
         if png_size(path) != HEROES[surface][1]:
             raise SystemExit(f"error: {path} is {png_size(path)}, App Store Connect wants {HEROES[surface][1]}")
     library, uploaded = asc.call("GET", f"/apps/{app['id']}/assetLibrary")["data"]["id"], {}
@@ -383,7 +387,7 @@ def push_heroes(asc, app, root, langs):
             answer = asc.call("GET", f"/appStoreVersionLocalizations/{loc['id']}/placements?include=image&limit=200")
             names = {x["id"]: x["attributes"].get("referenceName") for x in answer.get("included", [])}
             for surface, (kind, _) in HEROES.items():
-                path = found.get((lang, surface))
+                path = own.get((version["attributes"]["platform"], lang, surface)) or found.get((lang, surface))
                 if not path:
                     continue
                 name = f"{surface} {lang} {hashlib.md5(open(path, 'rb').read()).hexdigest()[:10]}"

@@ -51,8 +51,9 @@
 #                                      preparation (replaces them, submits nothing)
 #   werkbank frames [device …]         store/raw/ → store/<platform>/screenshots/ with frame
 #                                      and headline, as store/frames.json says (needs Pillow)
-#   werkbank hero [--guides]           store/hero/hero.html → store/hero/<lang>/header.png and
-#                                      search.png; --guides shows the safe area in build/hero/
+#   werkbank hero [--guides] [--macos] store/hero/hero.html → store/hero/<lang>/header.png and
+#                                      search.png; --guides shows the safe area in build/hero/,
+#                                      --macos draws the Mac version's own pair
 #   werkbank record <simulator> <file.mp4> [seconds]
 #                                      film the simulator, with a still beside the file
 #   werkbank media [--add <file> <id> <device> <alt text>]

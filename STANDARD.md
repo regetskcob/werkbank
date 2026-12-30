@@ -77,6 +77,7 @@ store/
   frames.json                      Überschriften, Farben und Reihenfolge der Store-Bilder (`werkbank frames`)
   hero/hero.html                   die Szene der beiden Apple-Kopfbilder, daneben
   hero/<de-DE|en-US>/              header.png und search.png (`werkbank hero`)
+  hero/strip.html                  dieselbe Szene als langer Streifen hinter und vor den Store-Bildern
   raw/<gerät>/<de|en>/             Rohaufnahmen vor dem Rahmen (gerät: iphone, ipad, android-phone,
                                    android-tablet, mac, …); Querformat als <de|en>-land
   graphics/                        Banner, OG-Bilder und andere Store-Grafiken
@@ -407,6 +408,12 @@ geändert hat, nicht zu jedem Release:
    Szenen rechnet es selbst weiter, bis das Motiv im Bild ist, statt auf Zeit zu warten.
 2. **Rahmen:** `werkbank frames [gerät …]` setzt nach `store/frames.json` Überschrift und Gerät
    darum. Die alten Bilder des Geräts verschwinden, die Reihenfolge der Datei ist die im Store.
+   Liegt `store/hero/strip.html` daneben, stehen die Geräte in dieser Szene statt auf einer Farbe:
+   Sie läuft als ein Panorama durch alle Bilder eines Geräts und nimmt Motiv, Farben und Licht des
+   Kopfbilds auf. Kopfbild, Suchbild und Store-Bilder gehören so zusammen; das gilt für alle Apps.
+   Die Seite bindet `lib/strip.js` ein (Maße, Nummer, Sprache, fester Zufall), `.back` liegt hinter
+   dem Gerät, `.front` davor. Wer selbst rahmt, nimmt `Strip` aus `lib/store_strip.py`. Dieselbe
+   Szene trägt mit `"feature"` in `frames.json` auch das Banner für Google Play.
 3. **Kopfbilder:** `werkbank hero` nimmt `store/hero/hero.html` in den beiden Apple-Größen auf
    (3840 × 1646 und 3840 × 2560). `--guides` zeigt den Bereich, den Apple nie verdeckt.
 4. **Ansehen**, jedes Bild in beiden Sprachen: abgeschnittener Text, leere Ansichten, alte Begriffe.
