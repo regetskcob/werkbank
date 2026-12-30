@@ -1102,7 +1102,7 @@ wb_hero() {
 # to at most 1080 points in width, with a still beside it (same name, .png). The status bar shows
 # 9:41 and full bars meanwhile.
 wb_record() {
-  local sim=${1:?simulator UDID} out=${2:?file.mp4} seconds=${3:-} raw pid
+  local sim=${1:?simulator UDID} out=${2:?file.mp4} seconds=${3:-} raw pid began
   command -v ffmpeg >/dev/null || die "ffmpeg missing (brew install ffmpeg)"
   case "$out" in *.mp4) ;; *) die "$out must end in .mp4" ;; esac
   mkdir -p "$(dirname "$out")"
@@ -1110,13 +1110,15 @@ wb_record() {
   xcrun simctl status_bar "$sim" override --time 9:41 --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
   xcrun simctl io "$sim" recordVideo --codec h264 --force "$raw" &
   pid=$!
-  if [ -n "$seconds" ]; then sleep "$seconds"; else read -r -p "Recording – Return stops it " _; fi
+  began=$SECONDS
+  if [ -n "$seconds" ]; then sleep "$seconds"; else read -r -p "Recording – Return stops it " _; seconds=$((SECONDS - began + 1)); fi
   # recordVideo only finishes the file on SIGINT.
   kill -INT "$pid"
   wait "$pid" || true
   xcrun simctl status_bar "$sim" clear || true
   [ -s "$raw" ] || die "nothing recorded – is the simulator booted?"
-  ffmpeg -v error -y -i "$raw" -an -vf "scale='min(1080,iw)':-2,fps=30" -c:v libx264 -crf 20 -pix_fmt yuv420p \
+  # The simulator writes a frame only when the picture changes: hold the last one to the end.
+  ffmpeg -v error -y -i "$raw" -an -vf "scale='min(1080,iw)':-2,fps=30,tpad=stop_mode=clone:stop_duration=$seconds" -t "$seconds" -c:v libx264 -crf 20 -pix_fmt yuv420p \
     -movflags +faststart "$out"
   ffmpeg -v error -y -i "$out" -frames:v 1 "${out%.mp4}.png"
   rm -rf "$(dirname "$raw")"
