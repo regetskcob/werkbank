@@ -440,7 +440,9 @@ wb_mark_delivered() {
 # Tells everybody who reported something which version contains the change. The
 # commits name the report as <repository>#<number>, for example feedback#12;
 # WB_FEEDBACK_REPO (owner/name) is the repository that collects the reports and
-# turns the comments /testflight and /store into a line in the app.
+# turns the comments /testflight and /store into a line in the app. In the
+# store it is done, so the report is closed as well; until then it stays open. Name
+# it only in the commit that settles it.
 # $1: testflight or store, $2: version, $3: newest commit, $4: where the last such version ended.
 wb_tell_reports() {
   local where=$1 version=$2 end=$3 since=$4 repo=${WB_FEEDBACK_REPO:-} n
@@ -449,6 +451,9 @@ wb_tell_reports() {
     if gh issue view "$n" -R "$repo" --json comments -q '.comments[].body' 2>/dev/null | grep -qE "^/$where $version( |$)"; then continue; fi
     if gh issue comment "$n" -R "$repo" --body "/$where $version" >/dev/null 2>&1; then
       say "Report $repo#$n: in $where $version"
+      if [ "$where" = store ]; then
+        gh issue close "$n" -R "$repo" --reason completed >/dev/null 2>&1 || warn "report $repo#$n not closed – gh issue close $n -R $repo"
+      fi
     else
       warn "report $repo#$n not told – comment there: /$where $version"
     fi
