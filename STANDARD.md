@@ -132,10 +132,10 @@ Watch-App, Seiten-Deploy), steht als eigener Befehl daneben.
   (`WB_SAME_VERSION=1` erzwingt ihn). Mehrere Plattformen vom selben Commit teilen die Version.
 - **Wer etwas gemeldet hat, erfährt die Version:** Commits nennen die Meldung (`feedback#12`,
   Repo in `WB_FEEDBACK_REPO`). Beim Hochladen nach TestFlight schreibt werkbank dort
-  `/testflight <version>`, `werkbank live [version]` nach der Freigabe im Store `/store <version>`,
-  und schließt sie als erledigt. Erst dann zeigt die App „In TestFlight“ statt „In Bearbeitung“.
-  Deshalb die Meldung nur in dem Commit nennen, der sie ganz erledigt; geht sie wieder auf, nennt
-  sie der nächste.
+  `/testflight <version>`, `werkbank live [version]` nach der Freigabe im Store `/store <version>`
+  und schließt sie als erledigt. Bis dahin bleibt sie offen, und die App zeigt „In TestFlight“ als
+  Stand. Deshalb die Meldung nur in dem Commit nennen, der sie ganz erledigt; geht sie wieder auf,
+  nennt sie der nächste.
 - **Flutter-Version:** Es gilt die, die der Workflow festhält (`flutter-version`). Liegt sie unter
   `~/flutter/<version>`, nehmen alle werkbank-Befehle sie von selbst; sonst sagt `verify`, wie man
   sie holt. Eine andere Version formatiert und prüft anders, und die CI scheitert an etwas, das
